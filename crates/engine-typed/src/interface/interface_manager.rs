@@ -1926,7 +1926,7 @@ fn idle_controller_state(e: &mut Engine, this: Ptr<InterfaceManager>) {
     }
     // The fixes row "automatic input switching": the prompts set again, as above without the
     // message, when its selection changed the platform swap's answer (not in the exe).
-    if crate::bs_core::input_switching::prompts_stale(e) {
+    if false && crate::bs_core::input_switching::prompts_stale(e) {
         let now: u8 = e.global(HAS_360_CONTROLLER);
         typed_call!(
             crate::interface::FAMILY,

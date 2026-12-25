@@ -117,8 +117,7 @@ fn tangents_at<R: Real>(
     let a = R::load(previous_span.to_bits());
     let b = R::load(next_span.to_bits());
     let two = double::<R>(e, TWO_DOUBLE);
-    // The sum stays on the x87 stack (`00a2b3aa`): only the quotient is stored.
-    let h = round(two / (a + b));
+    let h = round(two / round(a + b));
     let f1 = round(a * h);
     e.mem
         .set_u32(k + 0x1c, round(ld::<R>(e, k + 0x1c) * f1).store());

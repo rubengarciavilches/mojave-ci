@@ -2084,7 +2084,7 @@ pub fn barter_menu_do_enter(e: &mut Engine, this: Ptr<BarterMenu>, id: i32, tile
                 let vendor_side = typed_call!(
                     super::FAMILY,
                     0x0072_42f0,
-                    fn_007242f0(e, this.cast(), tile)
+                    fn_007242f0(e, Ptr::new(base + 0xd8), tile)
                 );
                 e.vcall(base, 0x10, &args![u32::from(vendor_side), 0u32]);
             }

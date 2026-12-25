@@ -8,15 +8,18 @@
 //! other. Leaves and shared helpers run as themselves.
 //!
 //! The search runs the translation alone. Each run's accesses (in order, with the stores, calls' answers included) make its
-//! features: the pairs of consecutive places it touched, with how often. A world whose run has a feature no run had before
-//! joins the corpus. From each world of the corpus come its single-word changes: the words its run read (those the run
-//! of its parent did not read first) and the call's words, each set to the words the native or the translation compares
-//! with, those ±1, 0, 1, -1, small numbers, an object or a word read beside it. They go in order, the newest and the
-//! oldest world of the corpus taking turns; when every one is done, two of them at a time at random. A world that stops on
-//! memory or a function it does not have gets it and runs again.
+//! features: the pairs of consecutive places it touched (a field of the objects, a global, an answer; everything else is
+//! one place), with how often. A world whose run has a pair no run had before joins the corpus; one with only a new count
+//! of a pair joins while that pair has brought fewer than [`BUCKET_ENTRIES`]. From each world of the corpus come its
+//! single-word changes: the words its run read (those the run of its parent did not read first) and the call's words,
+//! each set to the words the native or the translation compares with, those ±1, 0, 1, -1, small numbers, an object or a
+//! word read beside it; a pointer the call takes only to an object or 0. They go in order, the newest and the oldest
+//! world that brought a new pair taking turns, those with new counts after them; when every one is done, two of them at a
+//! time at random. A world that stops on memory or a function it does not have gets it and runs again.
 //!
-//! Only the worlds that joined the corpus, and for each a few with one of its new words at 0, -1 or 1, are compared in the
-//! end, with the harness's own comparison (return value, memory, the calls to the made-up callees and their words).
+//! When the search's time or runs are spent, up to `FUZZ_COMPARE` worlds are compared: half of them from the corpus (those
+//! that brought new pairs first, spread over the search), the rest each with one of its new words at 0, -1 or 1; with the
+//! harness's own comparison (return value, memory, the calls to the made-up callees and their words).
 //!
 //! A private tool, not part of the suite: every test here is `#[ignore]`d. Each function writes one line to `FUZZ_OUT`
 //! (by default `fuzz-natives.tsv` in Cargo's test directory): address, family, name, `equal`, `differs` or
@@ -70,6 +73,10 @@ const LOOPS: u32 = 32;
 const CALLS: u32 = 4000;
 const CODE: Range<u32> = 0x0040_1000..0x00fd_f000;
 const RDATA: Range<u32> = 0x00fd_f000..0x0118_3000;
+/// The executable's constants and globals (`.rdata`, `.data`, `.tls`): each word a place of its own.
+const GLOBALS: Range<u32> = 0x00fd_f000..0x0127_4000;
+/// How many corpus entries new counts of one pair may bring.
+const BUCKET_ENTRIES: u32 = 3;
 /// How often a world may grow before it is given up.
 const GROWTH: usize = 120;
 /// The loads and stores one run may make.
@@ -90,8 +97,8 @@ const MARK_TRANSLATION: &str = "// Translated from ";
 #[derive(Default, Clone)]
 struct Source {
     name: String,
-    /// How many words it takes, when its signature says.
-    arity: Option<usize>,
+    /// Whether each word it takes is a pointer (`Ptr`, a reference), when its signature says.
+    params: Option<Vec<bool>>,
     /// The literals it compares with (`==`, `<`, a match arm, a range's end).
     compared: BTreeSet<u32>,
     callees: BTreeSet<u32>,
@@ -267,8 +274,9 @@ fn helper_fns<'a>(lines: &[&'a str]) -> HashMap<&'a str, (usize, usize)> {
     out
 }
 
-/// How many words a signature takes (`e: &mut Engine` first, then each parameter; 64-bit ones take two).
-fn arity(lines: &[&str]) -> Option<usize> {
+/// The words a signature takes (`e: &mut Engine` first, then each parameter; 64-bit ones take two), each with whether
+/// it is a pointer.
+fn params(lines: &[&str]) -> Option<Vec<bool>> {
     let mut text = String::new();
     for line in lines {
         text.push_str(line.split("//").next().unwrap_or(""));
@@ -312,17 +320,15 @@ fn arity(lines: &[&str]) -> Option<usize> {
     if params.first().is_some_and(|p| p.contains("Engine")) {
         params.remove(0);
     }
-    let words = params
-        .iter()
-        .map(|p| {
-            let ty = p.split_once(':').map_or(*p, |(_, t)| t).trim();
-            if ["f64", "u64", "i64"].contains(&ty) {
-                2
-            } else {
-                1
-            }
-        })
-        .sum();
+    let mut words = Vec::new();
+    for p in &params {
+        let ty = p.split_once(':').map_or(*p, |(_, t)| t).trim();
+        if ["f64", "u64", "i64"].contains(&ty) {
+            words.extend([false, false]);
+        } else {
+            words.push(ty.starts_with("Ptr") || ty.starts_with('&'));
+        }
+    }
     Some(words)
 }
 
@@ -370,7 +376,7 @@ fn source_at(path: &Path, offset: usize) -> Source {
     let mut source = Source::default();
     if let Some(k) = (start + 1..end).find(|&k| top_fn_name(lines[k]).is_some()) {
         source.name = top_fn_name(lines[k]).unwrap_or("").to_string();
-        source.arity = arity(&lines[k..end]);
+        source.params = params(&lines[k..end]);
     }
     let mut seen = HashSet::new();
     collect(
@@ -528,7 +534,8 @@ struct Ctx {
     answers: Vec<u32>,
     /// The words a changed word is set to, the likeliest first.
     favoured: Vec<u32>,
-    arity: usize,
+    /// Whether each of the call's words is a pointer: an object, or 0.
+    pointers: Vec<bool>,
 }
 
 fn ctx_of(addr: u32, native: &Source, translation: &Source, stand_ins: bool) -> Ctx {
@@ -571,7 +578,11 @@ fn ctx_of(addr: u32, native: &Source, translation: &Source, stand_ins: bool) -> 
         addr,
         answers,
         favoured,
-        arity: native.arity.unwrap_or(8),
+        pointers: native.params.clone().unwrap_or_else(|| {
+            let mut words = vec![false; 8];
+            words[0] = true;
+            words
+        }),
     }
 }
 
@@ -587,14 +598,16 @@ struct World {
 }
 
 fn base_world(ctx: &Ctx, seed: u32) -> World {
-    let mut args = Vec::new();
-    if ctx.arity > 0 {
-        args.push(object(0));
-    }
     let plain = ctx.favoured.len().min(6);
-    args.extend(
-        (1..ctx.arity).map(|k| ctx.favoured[mix(seed ^ 0xa5a5, k as u32) as usize % plain]),
-    );
+    let args = (ctx.pointers.iter().enumerate())
+        .map(|(k, &pointer)| {
+            if pointer {
+                object(k as u32)
+            } else {
+                ctx.favoured[mix(seed ^ 0xa5a5, k as u32) as usize % plain]
+            }
+        })
+        .collect();
     World {
         seed,
         args,
@@ -665,12 +678,14 @@ fn stop_text(payload: &(dyn std::any::Any + Send)) -> String {
 
 /// What a run of the translation did.
 struct Run {
-    features: Vec<u64>,
+    /// The pairs of consecutive places it touched, each with its count's bucket.
+    features: Vec<(u64, u64)>,
     /// The words of the world it read before it stored there, in order: address, bytes, value.
     reads: Vec<(u32, u8, u64)>,
 }
 
-/// The place an access touched, the same for the same field of another object.
+/// The place an access touched, the same for the same field of another object; every place outside the objects, the
+/// globals and the answers is one place, so that loops and stray addresses do not make features.
 fn place(at: u32) -> u64 {
     if (ARENA..ARENA + OBJECTS * OBJECT_SPAN).contains(&at) {
         1 << 32 | u64::from((at - ARENA) % OBJECT_SPAN)
@@ -678,8 +693,10 @@ fn place(at: u32) -> u64 {
         2 << 32 | u64::from(at - ANSWERS)
     } else if (TABLES..FUNCTIONS).contains(&at) {
         3 << 32 | u64::from((at - TABLES) % PAGE)
-    } else {
+    } else if GLOBALS.contains(&at) {
         u64::from(at)
+    } else {
+        4 << 32
     }
 }
 
@@ -720,9 +737,9 @@ fn digest(w: &World, accesses: &[Access]) -> Run {
             reads.push((a.at, a.bytes, a.value));
         }
     }
-    let mut features: Vec<u64> = pairs
+    let mut features: Vec<(u64, u64)> = pairs
         .into_iter()
-        .map(|(pair, n)| pair.wrapping_mul(0xbf58_476d_1ce4_e5b9) ^ bucket(n))
+        .map(|(pair, n)| (pair, bucket(n)))
         .collect();
     features.sort_unstable();
     Run { features, reads }
@@ -807,6 +824,8 @@ struct Entry {
     reads_at: HashSet<u32>,
     children: Option<Vec<(Slot, u64)>>,
     next: usize,
+    /// Whether it joined with a new pair, not only a pair's new count.
+    new_pair: bool,
 }
 
 /// The values a word is tried with: the favoured ones, the words read beside it and objects.
@@ -863,11 +882,16 @@ fn singles(ctx: &Ctx, entry: &Entry) -> Vec<(Slot, u64)> {
     }
     let mut out = Vec::new();
     for (slot, current, k) in slots {
-        let bytes = match slot {
-            Slot::Arg(_) => 4,
-            Slot::Mem(_, n) => n,
+        let choices: Vec<u64> = match slot {
+            Slot::Arg(arg) if ctx.pointers.get(arg).copied().unwrap_or(false) => (0..4)
+                .map(|n| u64::from(object(n)))
+                .chain([0])
+                .filter(|v| *v != current)
+                .collect(),
+            Slot::Arg(_) => values(ctx, reads, 4, current, k),
+            Slot::Mem(_, n) => values(ctx, reads, n, current, k),
         };
-        for v in values(ctx, reads, bytes, current, k) {
+        for v in choices {
             out.push((slot, v));
         }
     }
@@ -914,33 +938,65 @@ impl Budget {
 #[derive(Default)]
 struct Search {
     corpus: Vec<Entry>,
-    /// The worlds to compare.
-    compare: Vec<World>,
-    seen: HashSet<u64>,
+    /// The pairs seen, and the pairs with each count's bucket.
+    pairs: HashSet<u64>,
+    buckets: HashSet<(u64, u64)>,
+    /// How many corpus entries joined by a new count of each pair.
+    bucket_entries: HashMap<u64, u32>,
     runs: usize,
     last_new: usize,
     stopped: usize,
     first_stop: Option<String>,
+    /// For each of a self-check's wanted words, the run that first met it; and the first that met them all.
+    met: Vec<Option<usize>>,
+    all_met: Option<usize>,
     /// Why it ended.
     end: &'static str,
 }
 
 impl Search {
-    fn keep(&mut self, world: World, run: Run, parent_reads: HashSet<u32>) {
-        self.last_new = self.runs;
-        let reads_at = run.reads.iter().map(|r| r.0).collect();
-        self.corpus.push(Entry {
-            world,
-            run,
-            parent_reads,
-            reads_at,
-            children: None,
-            next: 0,
-        });
+    /// Whether `run` brought a new pair (`Some(true)`), only new counts of pairs that have brought few entries
+    /// (`Some(false)`), or nothing new.
+    fn novelty(&mut self, run: &Run) -> Option<bool> {
+        let new_pair = run.features.iter().any(|(p, _)| !self.pairs.contains(p));
+        let mut counted = Vec::new();
+        for &(p, b) in &run.features {
+            if self.buckets.insert((p, b))
+                && self.pairs.contains(&p)
+                && self.bucket_entries.get(&p).copied().unwrap_or(0) < BUCKET_ENTRIES
+            {
+                counted.push(p);
+            }
+        }
+        self.pairs.extend(run.features.iter().map(|f| f.0));
+        if new_pair {
+            return Some(true);
+        }
+        if counted.is_empty() {
+            return None;
+        }
+        for p in counted {
+            *self.bucket_entries.entry(p).or_default() += 1;
+        }
+        Some(false)
     }
 
-    /// Runs `w`; with a feature no run had, it joins the corpus and is compared, with the values around it.
-    fn try_world(&mut self, ctx: &Ctx, mut w: World, parent: HashSet<u32>, budget: &Budget) {
+    fn note_wants(&mut self, w: &World, run: &Run, wants: &[Want]) {
+        let mut all = true;
+        for (k, (_, probe, ok)) in wants.iter().enumerate() {
+            let meets = probe_value(w, run, *probe).is_some_and(ok);
+            if meets && self.met[k].is_none() {
+                self.met[k] = Some(self.runs);
+            }
+            all &= meets;
+        }
+        if all && !wants.is_empty() && self.all_met.is_none() {
+            self.all_met = Some(self.runs);
+        }
+    }
+
+    /// Runs `w`; with a new pair, or a new count of a pair that has brought few entries, it joins the corpus.
+    fn try_world(&mut self, ctx: &Ctx, mut w: World, parent: HashSet<u32>, wants: &[Want]) {
         self.runs += 1;
         let run = match run_world(ctx, &mut w) {
             Ok(run) => run,
@@ -950,30 +1006,21 @@ impl Search {
                 return;
             }
         };
-        let seen = &mut self.seen;
-        if run.features.iter().filter(|f| seen.insert(**f)).count() == 0 {
+        self.note_wants(&w, &run, wants);
+        let Some(new_pair) = self.novelty(&run) else {
             return;
-        }
-        let around = variations(&w, &run, &parent);
-        let reads: HashSet<u32> = run.reads.iter().map(|r| r.0).collect();
-        self.compare.push(w.clone());
-        self.keep(w, run, parent);
-        for mut v in around {
-            if self.compare.len() >= budget.compare {
-                break;
-            }
-            self.runs += 1;
-            match run_world(ctx, &mut v) {
-                Ok(run) => {
-                    let seen = &mut self.seen;
-                    if run.features.iter().filter(|f| seen.insert(**f)).count() > 0 {
-                        self.keep(v.clone(), run, reads.clone());
-                    }
-                    self.compare.push(v);
-                }
-                Err(_) => self.stopped += 1,
-            }
-        }
+        };
+        self.last_new = self.runs;
+        let reads_at = run.reads.iter().map(|r| r.0).collect();
+        self.corpus.push(Entry {
+            world: w,
+            run,
+            parent_reads: parent,
+            reads_at,
+            children: None,
+            next: 0,
+            new_pair,
+        });
     }
 }
 
@@ -988,23 +1035,37 @@ impl Random {
     }
 }
 
-fn search(ctx: &Ctx, budget: &Budget) -> Search {
+/// The corpus entries of one kind with single changes left.
+fn open_entries(corpus: &[Entry], new_pair: bool) -> Vec<usize> {
+    (0..corpus.len())
+        .filter(|&k| {
+            let entry = &corpus[k];
+            entry.new_pair == new_pair
+                && entry.children.as_ref().is_none_or(|c| entry.next < c.len())
+        })
+        .collect()
+}
+
+/// Searches the translation's worlds until the run or time budget is spent; the entries that brought new pairs are
+/// changed first.
+fn search(ctx: &Ctx, budget: &Budget, wants: &[Want]) -> Search {
     let started = Instant::now();
-    let mut s = Search::default();
+    let mut s = Search {
+        met: vec![None; wants.len()],
+        ..Search::default()
+    };
     let spent = |s: &Search| {
         if s.runs >= budget.runs {
             Some("run budget spent")
         } else if started.elapsed() >= budget.time {
             Some("time budget spent")
-        } else if s.compare.len() >= budget.compare {
-            Some("comparison budget full")
         } else {
             None
         }
     };
     for seed in 0..BASES {
         let w = base_world(ctx, seed);
-        s.try_world(ctx, w, HashSet::new(), budget);
+        s.try_world(ctx, w, HashSet::new(), wants);
     }
     let mut random = Random(u64::from(mix(ctx.addr, 7)) | 1);
     let mut turn = 0usize;
@@ -1018,12 +1079,10 @@ fn search(ctx: &Ctx, budget: &Budget) -> Search {
             break;
         }
         turn += 1;
-        let open: Vec<usize> = (0..s.corpus.len())
-            .filter(|&k| {
-                let entry = &s.corpus[k];
-                entry.children.as_ref().is_none_or(|c| entry.next < c.len())
-            })
-            .collect();
+        let mut open = open_entries(&s.corpus, true);
+        if open.is_empty() {
+            open = open_entries(&s.corpus, false);
+        }
         let pick = if turn % 2 == 0 {
             open.last()
         } else {
@@ -1043,43 +1102,99 @@ fn search(ctx: &Ctx, budget: &Budget) -> Search {
                 entry.next += 1;
                 let child = changed(&entry.world, slot, v);
                 let parent = entry.reads_at.clone();
-                s.try_world(ctx, child, parent, budget);
+                s.try_world(ctx, child, parent, wants);
                 if spent(&s).is_some() {
                     break;
                 }
             }
             continue;
         }
-        // Every single change made: two at a time, at random.
-        let k = random.below(s.corpus.len());
+        // Every single change made: two at a time, at random, mostly in the entries that brought new pairs.
+        if s.corpus
+            .iter()
+            .all(|e| e.children.as_ref().is_some_and(Vec::is_empty))
+        {
+            s.end = "nothing to change";
+            break;
+        }
+        let by_pairs: Vec<usize> = (0..s.corpus.len())
+            .filter(|&k| {
+                s.corpus[k].new_pair && s.corpus[k].children.as_ref().is_some_and(|c| !c.is_empty())
+            })
+            .collect();
+        let k = if !by_pairs.is_empty() && random.below(4) != 0 {
+            by_pairs[random.below(by_pairs.len())]
+        } else {
+            random.below(s.corpus.len())
+        };
         let entry = &s.corpus[k];
         let children = entry.children.as_deref().unwrap_or(&[]);
         if children.is_empty() {
-            if s.corpus
-                .iter()
-                .all(|e| e.children.as_ref().is_some_and(Vec::is_empty))
-            {
-                s.end = "nothing to change";
-                break;
-            }
             continue;
         }
         let (a, va) = children[random.below(children.len())];
         let (b, vb) = children[random.below(children.len())];
         let child = changed(&changed(&entry.world, a, va), b, vb);
         let parent = entry.reads_at.clone();
-        s.try_world(ctx, child, parent, budget);
+        s.try_world(ctx, child, parent, wants);
     }
     s
 }
 
-fn stats(s: &Search) -> String {
+/// Every `list.len() / n`th of `list`, at most `n`.
+fn spread(list: Vec<usize>, n: usize) -> Vec<usize> {
+    if list.len() <= n {
+        list
+    } else {
+        (0..n).map(|i| list[i * list.len() / n]).collect()
+    }
+}
+
+/// The worlds to compare, at most `budget.compare`: up to half of them corpus worlds, those that brought new pairs
+/// first, spread over the search, then those with only new counts; the rest the values around them, in turns.
+fn choose(ctx: &Ctx, s: &Search, budget: &Budget) -> Vec<World> {
+    let limit = budget.compare.max(1);
+    let half = limit.div_ceil(2);
+    let by_pairs: Vec<usize> = (0..s.corpus.len())
+        .filter(|&k| s.corpus[k].new_pair)
+        .collect();
+    let by_counts: Vec<usize> = (0..s.corpus.len())
+        .filter(|&k| !s.corpus[k].new_pair)
+        .collect();
+    let mut picked = spread(by_pairs, half);
+    let room = half - picked.len();
+    picked.extend(spread(by_counts, room));
+    picked.sort_unstable();
+    let mut worlds: Vec<World> = picked.iter().map(|&k| s.corpus[k].world.clone()).collect();
+    let mut around: Vec<VecDeque<World>> = (picked.iter())
+        .map(|&k| {
+            let e = &s.corpus[k];
+            variations(&e.world, &e.run, &e.parent_reads).into()
+        })
+        .collect();
+    while worlds.len() < limit && around.iter().any(|a| !a.is_empty()) {
+        for list in &mut around {
+            if worlds.len() >= limit {
+                break;
+            }
+            if let Some(mut v) = list.pop_front() {
+                if run_world(ctx, &mut v).is_ok() {
+                    worlds.push(v);
+                }
+            }
+        }
+    }
+    worlds
+}
+
+fn stats(s: &Search, compared: usize) -> String {
+    let by_pairs = s.corpus.iter().filter(|e| e.new_pair).count();
     let mut text = format!(
-        "{} runs, {} features, corpus {}, {} compared, last new at run {}, {} did not end, {}",
+        "{} runs, {} pairs, {} pair counts, corpus {} ({by_pairs} by new pairs), {compared} compared, last new at run {}, {} did not end, {}",
         s.runs,
-        s.seen.len(),
+        s.pairs.len(),
+        s.buckets.len(),
         s.corpus.len(),
-        s.compare.len(),
         s.last_new,
         s.stopped,
         s.end
@@ -1203,42 +1318,53 @@ enum Probe {
 
 type Want = (&'static str, Probe, fn(u32) -> bool);
 
-fn probe_value(entry: &Entry, probe: Probe) -> Option<u32> {
+fn probe_value(world: &World, run: &Run, probe: Probe) -> Option<u32> {
     match probe {
-        Probe::Arg(k) => entry.world.args.get(k).copied(),
+        Probe::Arg(k) => world.args.get(k).copied(),
         Probe::Field(off) => {
             let at = object(0) + off;
-            (entry.run.reads.iter())
-                .find(|r| r.0 == at)
-                .map(|r| r.2 as u32)
+            (run.reads.iter()).find(|r| r.0 == at).map(|r| r.2 as u32)
         }
     }
 }
 
-/// The corpus world that meets the most of `wants`, and what each of those words was in it.
-fn best_state(corpus: &[Entry], wants: &[Want]) -> String {
+/// The corpus world that meets the most of `wants`, what each of those words was in it, and the run that first met each.
+fn best_state(s: &Search, wants: &[Want]) -> String {
     if wants.is_empty() {
         return String::new();
     }
+    let corpus = &s.corpus;
+    let first: Vec<String> = (wants.iter().zip(&s.met))
+        .map(|((what, ..), met)| match met {
+            Some(run) => format!("{what} at run {run}"),
+            None => format!("{what} never"),
+        })
+        .collect();
+    let all = s
+        .all_met
+        .map_or_else(|| "never".to_string(), |run| format!("at run {run}"));
+    let first = format!("first met: {}; all at once {all}", first.join(", "));
     let score = |e: &Entry| {
         (wants.iter())
-            .filter(|(_, probe, ok)| probe_value(e, *probe).is_some_and(ok))
+            .filter(|(_, probe, ok)| probe_value(&e.world, &e.run, *probe).is_some_and(ok))
             .count()
     };
     let Some(best) = corpus.iter().max_by_key(|e| score(*e)) else {
-        return "no corpus".into();
+        return format!("no corpus; {first}");
     };
     let shown: Vec<String> = (wants.iter())
-        .map(|(what, probe, ok)| match probe_value(best, *probe) {
-            Some(v) => format!(
-                "{what}={v:#x}{}",
-                if ok(v) { "" } else { " (wanted other)" }
-            ),
-            None => format!("{what} not read"),
-        })
+        .map(
+            |(what, probe, ok)| match probe_value(&best.world, &best.run, *probe) {
+                Some(v) => format!(
+                    "{what}={v:#x}{}",
+                    if ok(v) { "" } else { " (wanted other)" }
+                ),
+                None => format!("{what} not read"),
+            },
+        )
         .collect();
     format!(
-        "best of {}: {} of {} met: {}; {}",
+        "{first}; best of {}: {} of {} met: {}; {}",
         corpus.len(),
         score(best),
         wants.len(),
@@ -1254,17 +1380,18 @@ struct ModeResult {
 }
 
 fn mode(native: (u32, AbiFn), ctx: Ctx, budget: Budget, wants: &'static [Want]) -> ModeResult {
-    let s = search(&ctx, &budget);
-    let stats = stats(&s);
-    let best = best_state(&s.corpus, wants);
-    if s.compare.is_empty() {
+    let s = search(&ctx, &budget, wants);
+    let worlds = choose(&ctx, &s, &budget);
+    let stats = stats(&s, worlds.len());
+    let best = best_state(&s, wants);
+    if worlds.is_empty() {
         return ModeResult {
             outcome: None,
             stats,
             best,
         };
     }
-    let worlds = Rc::new(s.compare);
+    let worlds = Rc::new(worlds);
     let report = compare_worlds(native, Rc::new(ctx), Rc::clone(&worlds));
     ModeResult {
         outcome: Some(judge(&report, &worlds)),

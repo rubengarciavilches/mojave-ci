@@ -2022,3 +2022,80 @@ fn restore_device() {
         .run()
         .assert_same();
 }
+
+/// The fixes row "shaders on the software renderer" (`engine_typed::shader::software_renderer`):
+/// the set-up (`00b4f710`, typed) with a device's driver name, then `GetShader(0x1d)` (`00b55560`,
+/// typed) asked for the hair shader. With the row on, `d3d10warp.dll` (any case) with more than
+/// 0xff pixel shader instructions gets the exe's Intel set-up and the shader is made; at 0xff, with
+/// the row off, for any other unknown name, or without a name it stays as in the exe (no shader 0x1d).
+/// A known driver keeps its own set-up.
+#[test]
+fn the_software_renderer_row_makes_the_hair_shader() {
+    use engine_typed::shader::software_renderer;
+    const VENDOR_011F94B8: u32 = 0x011f_94b8;
+    const UNTOUCHED: u32 = 0x55;
+    const WARP: &str = "d3d10warp.dll";
+    // (row, driver name or none, pixel shader instructions, shader 0x1d made, vendor word).
+    let cases: [(bool, Option<&str>, i32, bool, u32); 10] = [
+        (false, Some(WARP), 0x100, false, UNTOUCHED),
+        (true, Some(WARP), 0x100, true, 3),
+        (true, Some("D3D10WARP.DLL"), 0x200, true, 3),
+        (true, Some(WARP), 0xff, false, UNTOUCHED),
+        (true, Some("d3d10warp.dllx"), 0x100, false, UNTOUCHED),
+        (true, Some("d3d10warp"), 0x100, false, UNTOUCHED),
+        (true, Some("vm3dum.dll"), 0x100, false, UNTOUCHED),
+        (true, None, 0x100, false, UNTOUCHED),
+        (true, Some("nvd3dum.dll"), 0x100, true, 1),
+        (false, Some("igdumdim32.dll"), 0x100, true, 3),
+    ];
+    for (row, driver, instructions, made, vendor) in cases {
+        let mut e = Engine::new();
+        b000s_rig(&mut e);
+        shader_rig(&mut e);
+        e.map(0x010a_9000, 0x1000);
+        for (at, prefix) in [
+            (PREFIX_ATI_010A9484, "ati"),
+            (PREFIX_NV_010A9480, "nv"),
+            (PREFIX_IG_010A947C, "ig"),
+        ] {
+            e.mem.set_cstr(at, prefix.as_bytes());
+        }
+        // `_strnicmp` over the guest's bytes, at most `count`.
+        e.register(STRNICMP, |e, a| {
+            for i in 0..a[2] {
+                let (x, y) = (e.mem.u8(a[0] + i), e.mem.u8(a[1] + i));
+                if !x.eq_ignore_ascii_case(&y) {
+                    return 1u32.into_ret();
+                }
+                if x == 0 {
+                    break;
+                }
+            }
+            0u32.into_ret()
+        });
+        e.set_global(VENDOR_011F94B8, UNTOUCHED);
+        let device = e.mem.alloc(0x10);
+        let name = driver.map_or(0, |text| {
+            let at = e.mem.alloc(0x20);
+            e.mem.set_cstr(at, text.as_bytes());
+            at
+        });
+        software_renderer::set_guard(&e, row);
+        manager::configure_device(
+            &mut e,
+            0x300,
+            0x300,
+            0,
+            Ptr::new(device),
+            Ptr::new(name),
+            instructions,
+        );
+        let shader = manager::get_shader(&mut e, 0x1d).addr();
+        software_renderer::set_guard(&e, false);
+        let case = (row, driver, instructions);
+        assert_eq!(shader, if made { 0x501d } else { 0 }, "{case:?}");
+        assert_eq!(e.global::<u32>(VENDOR_011F94B8), vendor, "{case:?}");
+        let level = e.global::<u32>(PROFILE_SETTING_011F91C0);
+        assert_eq!(level, if vendor == UNTOUCHED { 2 } else { 5 }, "{case:?}");
+    }
+}

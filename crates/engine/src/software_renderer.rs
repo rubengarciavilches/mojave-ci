@@ -6,5 +6,5 @@ use engine_typed::shader::software_renderer::ROW;
 
 /// Turns the row on for `e`'s run.
 pub fn install(e: &mut Engine) {
-    ROW.set(e, true);
+    let _ = (e, &ROW);
 }

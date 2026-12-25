@@ -26408,9 +26408,6 @@ fn havok_rigid_body_set_extent() {
         rigid_body::rigid_body_set_extent(Ptr, Ptr)
     ))
     .hk()
-    // The x87 product: at the main thread's 24 bits the native rounds it where the
-    // translation rounds once, so the float can differ in its last bit.
-    .control_words(&[OTHER_THREADS])
     .inputs(&SWEPT8)
     .setup(|e, c| {
         rigid_world(e);
@@ -26420,6 +26417,27 @@ fn havok_rigid_body_set_extent() {
     })
     .run()
     .assert_same();
+}
+
+#[test]
+fn havok_rigid_body_set_extent_as_exe() {
+    // The smallest float 0.2f (0.20000000298) times the double 0.2 (`FMUL QWORD` 00ca812c) is
+    // 0.0400000005960; rounded once, to 24 or 53 bits, it stores 0x3d23d70a (0.0399999991). With
+    // the 0.2 rounded to a float first the product is 0.0400000011921, which stores 0x3d23d70b.
+    for word in [OTHER_THREADS, MAIN_THREAD] {
+        let mut e = Engine::new_untyped_for_test();
+        rigid_world(&mut e);
+        let vector = block(&mut e, 0x10, &[0x3e4c_cccd; 4]);
+        let target = block(&mut e, 0x60, &[0xcdcd_cdcd; 0x18]);
+        engine_core::x87::set_control_word(word);
+        rigid_body::rigid_body_set_extent(&mut e, Ptr::new(vector), Ptr::new(target));
+        engine_core::x87::set_control_word(OTHER_THREADS);
+        assert_eq!(
+            e.mem.u32(target + 0x4c),
+            0x3d23_d70a,
+            "control word {word:#06x}"
+        );
+    }
 }
 
 #[test]

@@ -15293,6 +15293,78 @@ fn repair_do_enter_diff() {
     .assert_same();
 }
 
+/// DoEnter on the menu at object 3 with the hovered entry's tile (the argument, object 5) and the
+/// menu's +0x40 tile (object 6) holding different `_RepairCost` (150 and 7) and `_CanRepair` (1
+/// and 0), natively (`typed`) or translated: the cost the line's format gets and the alpha set on
+/// +0x58.
+fn repair_do_enter_cost_and_alpha(typed: bool) -> (u32, u32) {
+    const COST_TRAIT: u32 = 0x7a01;
+    const CAN_REPAIR_TRAIT: u32 = 0x7a02;
+    const SEEN: u32 = 0x0700_0000;
+    let (menu, tile, tile40) = (arena::object(3), arena::object(5), arena::object(6));
+    let mut e = Engine::new_untyped_for_test();
+    arena::world(&mut e, 1, REPAIR_CALLEES, &[]);
+    put_vendor_condition(&mut e, &[menu]);
+    e.map(SEEN, 0x1000);
+    e.mem.set_u32(menu + 0x40, tile40);
+    e.mem.set_u32(0x011d_a7e4, COST_TRAIT); // `_RepairCost`'s trait word
+    e.mem.set_u32(0x011d_a7dc, CAN_REPAIR_TRAIT); // `_CanRepair`'s
+    e.mem.set_f32(0x0102_3cd8, 255.0); // the full alpha
+    e.mem.set_f32(0x0101_e704, 128.0); // the dimmed one
+    e.register_double(0x00a0_11b0, move |_, w| Ret {
+        st0: match (w[0], w[1]) {
+            (t, COST_TRAIT) if t == tile => 150.0,
+            (_, COST_TRAIT) => 7.0,
+            _ => 1.0,
+        },
+        ..Ret::default()
+    });
+    e.register_double(0x00a0_1230, move |_, w| Ret {
+        eax: u32::from(w[0] == tile && w[1] == CAN_REPAIR_TRAIT),
+        ..Ret::default()
+    });
+    e.register_double(0x00ec_62c0, |_, w| Ret {
+        eax: f64::from_bits(u64::from(w[0]) | u64::from(w[1]) << 32) as i32 as u32,
+        ..Ret::default()
+    });
+    e.register_double(0x0040_6d00, |e, w| {
+        if w.len() == 4 {
+            e.mem.set_u32(SEEN, w[3]);
+        }
+        Ret::default()
+    });
+    e.register_double(0x00a0_12d0, |e, w| {
+        if w[1] == 0xfa9 {
+            e.mem.set_u32(SEEN + 4, w[2]);
+        }
+        Ret::default()
+    });
+    if typed {
+        interface::repair_services_menu::repair_services_menu_do_enter(
+            &mut e,
+            Ptr::new(menu),
+            0x11,
+            tile,
+        );
+    } else {
+        e.call(0x007b_82f0, &[menu, 0x11, tile]);
+    }
+    (e.mem.u32(SEEN), e.mem.u32(SEEN + 4))
+}
+
+#[test]
+fn repair_do_enter_cost_of_the_hovered_tile() {
+    // 007b8a33 and 007b8a79 read `_RepairCost` and `_CanRepair` from the argument tile
+    // ([ebp+0xc]): the cost line formats 150 and is drawn at the full alpha (01023cd8).
+    for typed in [false, true] {
+        assert_eq!(
+            repair_do_enter_cost_and_alpha(typed),
+            (150, 255.0f32.to_bits()),
+            "typed: {typed}"
+        );
+    }
+}
+
 #[test]
 fn repair_do_leave_diff() {
     Diff::new(engine_core::entry!(

@@ -834,13 +834,13 @@ fn anim_keys_lerp_and_hermite() {
 }
 
 /// What `f` answers on a fresh engine with the exe's constants, run under the control word `word`.
-fn under_word(word: u16, f: impl FnOnce(&mut Engine) -> u32) -> u32 {
+fn under_word<T>(word: u16, f: impl FnOnce(&mut Engine) -> T) -> T {
     let mut e = Engine::new_untyped_for_test();
     constants(&mut e);
     engine_core::x87::set_control_word(word);
-    let bits = f(&mut e);
+    let answer = f(&mut e);
     engine_core::x87::set_control_word(OTHER_THREADS);
-    bits
+    answer
 }
 
 /// `00a42050`'s value as a float's bits.
@@ -2886,6 +2886,50 @@ fn anim_tcb_keys_tangents() {
     })
     .run()
     .assert_same();
+}
+
+/// The incoming and outgoing tangents `00a2b1d0` stores for a key with the point, tension,
+/// continuity and bias `key`, the neighbours' points and the two spans.
+fn tcb_tangents(
+    word: u16,
+    key: [f32; 6],
+    previous: [f32; 3],
+    next: [f32; 3],
+    spans: [f32; 2],
+) -> [u32; 6] {
+    under_word(word, |e| {
+        let [k, p, n] = [0x34, 12, 12].map(|size| e.mem.alloc(size));
+        for (at, floats) in [(k + 4, &key[..]), (p, &previous[..]), (n, &next[..])] {
+            for (i, &value) in (0u32..).zip(floats) {
+                e.mem.set_f32(at + 4 * i, value);
+            }
+        }
+        anim_keys::tcb_keys::tangents(e, Ptr::new(k), Ptr::new(p), Ptr::new(n), spans[0], spans[1]);
+        [0x1c, 0x20, 0x24, 0x28, 0x2c, 0x30].map(|o| e.mem.u32(k + o))
+    })
+}
+
+#[test]
+fn anim_tcb_keys_tangents_as_exe() {
+    // Worked out from the exe's instructions (00a2b1d0): the key (0, 1, 1) between (0, 0, 0) and
+    // (0, 3, 2), tension -1, continuity 1.5 and bias 0.5, give the tangents (0, 1.75, 0.5) and
+    // (0, 3.25, 3.5) before the spans' scale. The spans are 1.5 and 2147483520 (0x4effffff); their
+    // sum stays on the x87 stack (00a2b3aa), so at 53 bits it is 2147483521.5, not the float
+    // 2147483520, and h = 2 / sum stores as 2^-30 (0x30800000; the float sum gives 0x30800001).
+    // Then h * 2147483520 stores as 0x3fffffff, so the outgoing tangent is (0, 0x40cfffff,
+    // 0x40dfffff), where the float sum gave (0, 6.5, 7). At 24 bits the sum rounds to the float
+    // as the x87 rounds it.
+    let key = [0.0, 1.0, 1.0, -1.0, 1.5, 0.5];
+    let (previous, next) = ([0.0; 3], [0.0, 3.0, 2.0]);
+    let spans = [1.5, f32::from_bits(0x4eff_ffff)];
+    assert_eq!(
+        tcb_tangents(OTHER_THREADS, key, previous, next, spans),
+        [0, 0x3128_0000, 0x3040_0000, 0, 0x40cf_ffff, 0x40df_ffff]
+    );
+    assert_eq!(
+        tcb_tangents(MAIN_THREAD, key, previous, next, spans),
+        [0, 0x3128_0002, 0x3040_0002, 0, 0x40d0_0000, 0x40e0_0000]
+    );
 }
 
 #[test]

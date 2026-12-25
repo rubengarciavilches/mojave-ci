@@ -39,8 +39,7 @@ const MODEL_LOADER: u32 = 0x011c_3b3c;
 /// The menu's vtable (`01075f7c`).
 const ROULETTE_MENU_VTABLE: u32 = 0x0107_5f7c;
 
-/// The user trait `_X` (`01075f74`; its id at `011da86c`): the number the bet, total and chip
-/// tiles show.
+/// The bet and chip trait (`011da86c`).
 const BET_TRAIT: u32 = 0x011d_a86c;
 /// `RouletteMenu` fields (Xbox PDB names, the PC code's offsets): `pTiles` (+0x2c, eleven),
 /// `eRouletteState` (+0x28), `uiPrevIdleTick` (+0x58), `betTileInfoArray` (+0x5c, 0x9f records of
@@ -126,8 +125,6 @@ const PADDED_FORMAT: u32 = 0x0102_9ca8;
 /// interface's empty text (`01011584`).
 const SPACE_TEXT: u32 = 0x0102_0770;
 const SPRINTF_S: u32 = 0x0040_6d00;
-/// The user trait `_Value` (`0106ed18`; its id at `011da870`): the bet, total and chip tiles'
-/// captions and the title. The idle's bet clamp (`007beb9a`) writes the clamped bet to it too.
 const MENU_TRAIT: u32 = 0x011d_a870;
 
 /// The idle's statics and constants: the function-local static's guard (`011da914`) and object
@@ -2659,8 +2656,32 @@ fn idle_betting(e: &mut Engine, this: Ptr, x: u32, y: u32) {
         let bet = (e.mem.u32(base.wrapping_add(CHIP_COUNT)) as i32)
             .wrapping_sub(e.mem.u32(base.wrapping_add(TOTAL_BET)) as i32);
         e.mem.set_u32(base.wrapping_add(CURRENT_BET), bet as u32);
-        // `_Value`, not `_X` as everywhere else the bet shows (`007beb9a`, `007bebbb`).
-        show_number(e, TILES, MENU_TRAIT, bet as u32);
+        let bet_trait = BET_TRAIT;
+        let trait_id = e.global::<u32>(bet_trait);
+        let tile = e.mem.u32(roulette_menu(e).wrapping_add(TILES));
+        typed_call!(
+            crate::dispatch::FAMILY,
+            0x00a0_1290,
+            crate::dispatch::tile::poke(
+                e,
+                crate::word_as(tile),
+                crate::word_as(trait_id),
+                crate::word_as(1.0f32.to_bits())
+            )
+        );
+        let bet = e.mem.u32(base.wrapping_add(CURRENT_BET));
+        let trait_id = e.global::<u32>(bet_trait);
+        let tile = e.mem.u32(roulette_menu(e).wrapping_add(TILES));
+        typed_call!(
+            crate::dispatch::FAMILY,
+            0x0070_0320,
+            crate::dispatch::tile::set_int(
+                e,
+                crate::word_as(tile),
+                crate::word_as(trait_id),
+                crate::word_as(bet)
+            )
+        );
         tile_alpha(e, 6, HIDDEN_ALPHA);
     }
     if (e.mem.u32(base.wrapping_add(CHIP_COUNT)) as i32)

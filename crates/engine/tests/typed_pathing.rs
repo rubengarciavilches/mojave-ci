@@ -5848,6 +5848,40 @@ fn rounding_geo_barycentric_2d() {
 }
 
 #[test]
+fn rounding_geo_barycentric_2d_tiny_products() {
+    // Worked out from the exe's instructions by hand, on the main thread: p1 (0x30000020,
+    // 0x30000040), p2 (0x30000060, 0x30000080), p3 (0, 2^-149), p4 (2^-148, 3 * 2^-149). The
+    // area is -2^-97 (0x8f000000), its inverse -2^97 (FDIVRP 006b9877). For the first weight
+    // the FMULPs at 006b9892 and 006b98aa keep -0x1.0000cp-179 and -0x1.0001p-179 in the x87's
+    // exponent range, the FSUBP at 006b98ac leaves 2^-197, and times the inverse (006b98ae) that
+    // stores -2^-100 (0x8d800000); the second weight is +2^-100 (0x0d800000) the same way, the
+    // third -0. Float arithmetic flushes those products to zero and stores -0 for all three.
+    let mut e = Engine::new_untyped_for_test();
+    let points = [
+        fixed_point2(&mut e, 0x3000_0020, 0x3000_0040),
+        fixed_point2(&mut e, 0x3000_0060, 0x3000_0080),
+        fixed_point2(&mut e, 0, 1),
+        fixed_point2(&mut e, 2, 3),
+    ];
+    let out = e.mem.alloc(0xc);
+    engine_core::units::crt::set_x87_control_word(&mut e, MAIN_THREAD);
+    let inside = geometry::barycentric_2d(
+        &mut e,
+        Ptr::new(points[0]),
+        Ptr::new(points[1]),
+        Ptr::new(points[2]),
+        Ptr::new(points[3]),
+        Ptr::new(out),
+    );
+    engine_core::units::crt::set_x87_control_word(&mut e, OTHER_THREADS);
+    assert!(inside);
+    assert_eq!(
+        [e.mem.u32(out), e.mem.u32(out + 4), e.mem.u32(out + 8)],
+        [0x8d80_0000, 0x0d80_0000, 0x8000_0000]
+    );
+}
+
+#[test]
 fn rounding_geo_barycentric_copied() {
     // The same weights through the local 2D copies: the first parts the same way.
     for base in ROUNDING_BY_THREAD {

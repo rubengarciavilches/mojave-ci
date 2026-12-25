@@ -3,10 +3,11 @@
 //! segment-plane test, the 2D dot product, and the two 2D segment crossing tests. Points are
 //! `NiPoint3`s (three floats) or 2D points (two floats).
 //!
-//! Floats as [`super`]'s rule: the area, weight and height chains run in [`Real`] at the running
+//! Floats as [`super`]'s rule: the weight and height chains run in [`Real`] at the running
 //! thread's precision and store to a float where the exe does; a single operation on two floats
-//! (a quotient) is plain `f32` on every thread. A comparison with one of the exe's doubles reads
-//! the double from the exe's data, as `FCOM m64` does.
+//! (a quotient) is plain `f32` on every thread. The barycentric coordinates run each step on the
+//! x87 ([`x87_step`]). A comparison with one of the exe's doubles reads the double from the exe's
+//! data, as `FCOM m64` does.
 
 use super::layout::Point2;
 use super::navmesh::{cross_2d, product_below_zero, product_not_above_zero, xy};
@@ -16,7 +17,7 @@ use crate::dispatch;
 use crate::native::{float_precision, Real};
 use engine_core::ptr::Ptr;
 use engine_core::typed::leaf;
-use engine_core::x87::{x87_div, x87_load32, x87_step, x87_store32};
+use engine_core::x87::{x87_div, x87_load32, x87_m32, x87_step, x87_store32, X87Step};
 use engine_core::{typed_call, Engine};
 use std::cmp::Ordering;
 
@@ -57,40 +58,42 @@ fn div_x87_nan(a: f32, b: f32) -> f32 {
     f32::from_bits(chosen | 0x0040_0000)
 }
 
-/// A 2D point's x and y as `R`.
+/// `(a - o) x (b - o)` in x and y of 2D points as `006b9820` runs it: `FLD a.x; FSUB o.x; FLD b.y;
+/// FSUB o.y; FMULP; FLD b.x; FSUB o.x; FLD a.y; FSUB o.y; FMULP; FSUBP` (not stored). Each step on
+/// the x87, at the thread's precision with the x87's choice where two NaNs meet; each `FSUB` takes
+/// the float in memory, a signalling NaN there still signalling.
 #[inline(always)]
-fn xy2<R: Real>(e: &Engine, p: Ptr<Point2>) -> [R; 2] {
-    let x: R = get(e, p, Point2::x);
-    let y: R = get(e, p, Point2::y);
-    [x, y]
+fn cross_x87(e: &Engine, o: Ptr<Point2>, a: Ptr<Point2>, b: Ptr<Point2>) -> X87Step {
+    let bits = |p: Ptr<Point2>| [e.get(p, Point2::x).to_bits(), e.get(p, Point2::y).to_bits()];
+    let (o, a, b) = (bits(o), bits(a), bits(b));
+    let first =
+        (x87_step(x87_load32(a[0])) - x87_m32(o[0])) * (x87_step(x87_load32(b[1])) - x87_m32(o[1]));
+    let second =
+        (x87_step(x87_load32(b[0])) - x87_m32(o[0])) * (x87_step(x87_load32(a[1])) - x87_m32(o[1]));
+    first - second
 }
 
-/// `(a - o) x (b - o)` in x and y of 2D points, in `R` (not stored).
+/// The barycentric weights of `p4` in the 2D triangle `p1`, `p2`, `p3`, each stored to a float:
+/// `None` when the doubled area `d = (p2 - p1) x (p3 - p1)` is an ordered zero.
 #[inline(always)]
-fn cross_2d_raw<R: Real>(e: &Engine, a: Ptr<Point2>, b: Ptr<Point2>, o: Ptr<Point2>) -> R {
-    cross_2d::<R>(xy2(e, a), xy2(e, b), xy2(e, o))
-}
-
-/// The barycentric weights of `p4` in the 2D triangle `p1`, `p2`, `p3`, in `R`, each stored to a
-/// float: `None` when the doubled area `d = (p2 - p1) x (p3 - p1)` is an ordered zero.
-#[inline(always)]
-fn barycentric_weights<R: Real>(
+fn barycentric_weights(
     e: &Engine,
     p1: Ptr<Point2>,
     p2: Ptr<Point2>,
     p3: Ptr<Point2>,
     p4: Ptr<Point2>,
 ) -> Option<[f32; 3]> {
-    let area = float(cross_2d_raw::<R>(e, p2, p3, p1));
+    let area = cross_x87(e, p1, p2, p3).single();
     // FCOMP m64; TEST AH,0x44; JP: none on an ordered zero (a NaN goes on).
     if f64::from(area) == double_global(e, ZERO) {
         return None;
     }
-    // `FLD 1.0; FDIV float; FSTP float`.
-    let inverse = float(R::ONE / real::<R>(area));
+    // `FLD float; FLD1; FDIVRP; FSTP float`.
+    let inverse = (x87_step(1.0) / f64::from(area)).single();
     let mut weights = [0.0f32; 3];
     for (i, (u, v)) in [(p2, p3), (p3, p1), (p1, p2)].into_iter().enumerate() {
-        weights[i] = float(cross_2d_raw::<R>(e, u, v, p4) * real::<R>(inverse));
+        // `FMUL float` of the inverse, then `FSTP float`.
+        weights[i] = (cross_x87(e, p4, u, v) * x87_m32(inverse.to_bits())).single();
     }
     Some(weights)
 }
@@ -139,12 +142,7 @@ pub fn barycentric_2d(
     p4: Ptr<Point2>,
     out: Ptr,
 ) -> bool {
-    let weights = if float_precision() {
-        barycentric_weights::<f32>(e, p1, p2, p3, p4)
-    } else {
-        barycentric_weights::<f64>(e, p1, p2, p3, p4)
-    };
-    let Some(weights) = weights else {
+    let Some(weights) = barycentric_weights(e, p1, p2, p3, p4) else {
         return false;
     };
     for i in 0..3u32 {

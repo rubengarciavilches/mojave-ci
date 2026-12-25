@@ -2306,13 +2306,16 @@ pub fn fn_005dea80(e: &mut Engine, a: ScriptArgs) -> bool {
 }
 
 // Translated from 005deaa0 (decompiled, FalloutNV.exe 1.4.0.525)
-/// Sets the result to 0.0. When `thisObj` is an actor (virtual slot `0x100`)
+/// Sets the result to 0.0. When `containingObj` is an actor (virtual slot `0x100`)
 /// whose record (`008a51a0`) has a form at `+4`, puts that form's id into the
 /// result double (`PutNumericIDInDouble`). Always succeeds.
 pub fn fn_005deaa0(e: &mut Engine, a: ScriptArgs) -> bool {
     e.mem.set_f64(a.result.addr(), 0.0);
-    if !a.this_obj.is_null() && e.vcall(a.this_obj.addr(), VSLOT_IS_ACTOR, &args![]).bool() {
-        let record = e.call(ACTOR_RECORD, &args![a.this_obj]).u32();
+    if !a.containing_obj.is_null()
+        && e.vcall(a.containing_obj.addr(), VSLOT_IS_ACTOR, &args![])
+            .bool()
+    {
+        let record = e.call(ACTOR_RECORD, &args![a.containing_obj]).u32();
         if record != 0 {
             let form = e.mem.u32(record + 4);
             if form != 0 {
@@ -5839,7 +5842,8 @@ mod tests {
     fn fn_005deaa0_puts_the_form_id_of_the_actors_record_in_the_result() {
         let mut e = engine();
         let actor = object_with(&mut e, &[(0x100, V_IS_ACTOR)]);
-        let a = command(&mut e, actor);
+        let mut a = command(&mut e, 0);
+        a.containing_obj = Ptr::new(actor);
         e.register(V_IS_ACTOR, |_, _| true.into_ret());
         let form = e.mem.alloc(0x20);
         let record = e.mem.alloc(8);
@@ -5864,7 +5868,8 @@ mod tests {
     fn fn_005deaa0_leaves_zero_without_an_actor_record_or_form() {
         let mut e = engine();
         let actor = object_with(&mut e, &[(0x100, V_IS_ACTOR)]);
-        let a = command(&mut e, actor);
+        let mut a = command(&mut e, 0);
+        a.containing_obj = Ptr::new(actor);
         let record = e.mem.alloc(8);
         e.register_double(ACTOR_RECORD, move |_, _| record.into_ret());
         nothing(&mut e, FORM_ID);
@@ -5882,8 +5887,8 @@ mod tests {
         assert!(e.call(0x005d_eaa0, &args![a]).bool());
         assert_eq!(calls(&e, ACTOR_RECORD).len(), 1);
         assert!(calls(&e, FORM_ID).is_empty());
-        // No object at all.
-        let none = command(&mut e, 0);
+        // Only the reference the script runs on is an actor.
+        let none = command(&mut e, actor);
         start_log(&mut e);
         assert!(e.call(0x005d_eaa0, &args![none]).bool());
         assert!(calls(&e, ACTOR_RECORD).is_empty());

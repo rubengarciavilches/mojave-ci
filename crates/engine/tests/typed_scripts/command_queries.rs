@@ -3114,7 +3114,8 @@ fn prepare_actor_record_id_puts_the_form_id_of_the_actors_record_in_the_result(
 ) -> Vec<u32> {
     query_engine(e);
     let actor = query_object_with(e, &[(0x100, V_IS_ACTOR)]);
-    let a = command(e, actor);
+    let mut a = command(e, 0);
+    a.containing_obj = Ptr::new(actor);
     e.register_double(V_IS_ACTOR, |_, _| true.into_ret());
     let form = e.mem.alloc(0x20);
     let record = e.mem.alloc(8);
@@ -3138,7 +3139,8 @@ fn prepare_actor_record_id_leaves_zero_without_an_actor_record_or_form(
 ) -> Vec<u32> {
     query_engine(e);
     let actor = query_object_with(e, &[(0x100, V_IS_ACTOR)]);
-    let a = command(e, actor);
+    let mut a = command(e, 0);
+    a.containing_obj = Ptr::new(actor);
     let record = e.mem.alloc(8);
     e.register_double(ACTOR_RECORD, move |_, _| record.into_ret());
     nothing(e, FORM_ID);
@@ -3161,7 +3163,7 @@ fn prepare_actor_record_id_leaves_zero_without_an_actor_record_or_form(
 
     e.call(0x005d_eaa0, &args![a]);
 
-    let none = command(e, 0);
+    let none = command(e, actor);
     query_start_log(e);
     args![none].to_vec()
 }

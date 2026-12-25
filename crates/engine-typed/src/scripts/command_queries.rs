@@ -5138,13 +5138,17 @@ pub fn clear_player_flag(e: &mut Engine, _a: ScriptArgs) -> bool {
 }
 
 // Typed from 005deaa0
+/// `GetOwnerLastTarget`: asks about `containingObj` (`[ebp+0x14]`), not `thisObj`.
 pub fn actor_record_id(e: &mut Engine, a: ScriptArgs) -> bool {
     e.mem.set_f64(a.result.addr(), 0.0);
-    if !a.this_obj.is_null() && e.vcall(a.this_obj.addr(), VSLOT_IS_ACTOR, &args![]).bool() {
+    if !a.containing_obj.is_null()
+        && e.vcall(a.containing_obj.addr(), VSLOT_IS_ACTOR, &args![])
+            .bool()
+    {
         let record = engine_core::typed_call!(
             crate::ai::FAMILY,
             0x008a_51a0,
-            crate::ai::actor_alert::process_slot_77c(e, crate::word_as(a.this_obj))
+            crate::ai::actor_alert::process_slot_77c(e, crate::word_as(a.containing_obj))
         );
         if record != 0 {
             let form = e.mem.u32(record + 4);

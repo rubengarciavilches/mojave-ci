@@ -174,30 +174,48 @@ pub fn parse_text_key(e: &mut Engine, this: Ptr, key: Ptr) -> bool {
 
 // Typed from 00a44530
 /// `BSGrabIKNote::LoadBinary`: `BSAnimNote::LoadBinary`, then the arm, gain and state (4 bytes
-/// each).
+/// each; the component size in the stream argument's stack word).
 pub fn load_binary(e: &mut Engine, this: Ptr, stream: Ptr) {
     typed_call!(
         FAMILY,
         0x00a4_4a30,
         super::notes::load_note(e, this, stream)
     );
-    for field in [ARM, GAIN, STATE] {
-        crate::geometry::lifecycle::read(e, stream.cast(), this.addr().wrapping_add(field), 4, 4);
-    }
+    e.with_stack(4, |e, argument| {
+        let argument = argument.addr();
+        for field in [ARM, GAIN, STATE] {
+            crate::geometry::lifecycle::read(
+                e,
+                stream.cast(),
+                this.addr().wrapping_add(field),
+                4,
+                argument,
+            );
+        }
+    });
 }
 
 // Typed from 00a445c0
 /// `BSGrabIKNote::SaveBinary`: `BSAnimNote::SaveBinary`, then the arm, gain and state (4 bytes
-/// each).
+/// each; the component size in the stream argument's stack word).
 pub fn save_binary(e: &mut Engine, this: Ptr, stream: Ptr) {
     typed_call!(
         FAMILY,
         0x00a4_4a90,
         super::notes::save_note(e, this, stream)
     );
-    for field in [ARM, GAIN, STATE] {
-        crate::geometry::lifecycle::write(e, stream.cast(), this.addr().wrapping_add(field), 4, 4);
-    }
+    e.with_stack(4, |e, argument| {
+        let argument = argument.addr();
+        for field in [ARM, GAIN, STATE] {
+            crate::geometry::lifecycle::write(
+                e,
+                stream.cast(),
+                this.addr().wrapping_add(field),
+                4,
+                argument,
+            );
+        }
+    });
 }
 
 /// The viewer-string makers (`cdecl`): the float form (`00a7d550`) and the string form

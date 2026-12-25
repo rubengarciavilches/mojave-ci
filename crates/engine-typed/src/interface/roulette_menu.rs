@@ -1597,28 +1597,43 @@ pub fn roulette_menu_do_click(e: &mut Engine, this: Ptr, id: u32, _unused_2: u32
 /// stack is updated unless ten bets are set; a changed bet plays its sound; the bet shows.
 fn finish_bet_change(e: &mut Engine, this: Ptr, previous: i32, raise: bool) {
     let base = this.addr();
-    // The bets compare signed (`JL`/`JG`/`JGE`): lowering a bet of 0 makes it -1 first.
-    let field = |e: &Engine, at: u32| e.mem.i32(base.wrapping_add(at));
     if raise {
-        if field(e, CURRENT_BET).wrapping_add(field(e, TOTAL_BET)) >= field(e, CHIP_COUNT) {
-            let bet = field(e, CHIP_COUNT).wrapping_sub(field(e, TOTAL_BET));
-            e.mem.set_u32(base.wrapping_add(CURRENT_BET), bet as u32);
+        if e.mem
+            .u32(base.wrapping_add(CURRENT_BET))
+            .wrapping_add(e.mem.u32(base.wrapping_add(TOTAL_BET)))
+            >= e.mem.u32(base.wrapping_add(CHIP_COUNT))
+        {
+            let bet = e
+                .mem
+                .u32(base.wrapping_add(CHIP_COUNT))
+                .wrapping_sub(e.mem.u32(base.wrapping_add(TOTAL_BET)));
+            e.mem.set_u32(base.wrapping_add(CURRENT_BET), bet);
             tile_alpha(e, 6, HIDDEN_ALPHA);
         }
-        if field(e, TOTAL_BET).wrapping_add(field(e, CURRENT_BET)) >= field(e, MAX_BET) {
-            let bet = field(e, MAX_BET).wrapping_sub(field(e, TOTAL_BET));
-            e.mem.set_u32(base.wrapping_add(CURRENT_BET), bet as u32);
+        if e.mem
+            .u32(base.wrapping_add(TOTAL_BET))
+            .wrapping_add(e.mem.u32(base.wrapping_add(CURRENT_BET)))
+            >= e.mem.u32(base.wrapping_add(MAX_BET))
+        {
+            let bet = e
+                .mem
+                .u32(base.wrapping_add(MAX_BET))
+                .wrapping_sub(e.mem.u32(base.wrapping_add(TOTAL_BET)));
+            e.mem.set_u32(base.wrapping_add(CURRENT_BET), bet);
             tile_alpha(e, 6, HIDDEN_ALPHA);
         }
     } else {
-        if field(e, CURRENT_BET) <= field(e, MIN_BET)
-            && field(e, MIN_BET).wrapping_add(field(e, TOTAL_BET)) < field(e, MAX_BET)
+        if e.mem.u32(base.wrapping_add(CURRENT_BET)) <= e.mem.u32(base.wrapping_add(MIN_BET))
+            && e.mem
+                .u32(base.wrapping_add(MIN_BET))
+                .wrapping_add(e.mem.u32(base.wrapping_add(TOTAL_BET)))
+                < e.mem.u32(base.wrapping_add(MAX_BET))
         {
             let minimum = e.mem.u32(base.wrapping_add(MIN_BET));
             e.mem.set_u32(base.wrapping_add(CURRENT_BET), minimum);
             tile_alpha(e, 7, HIDDEN_ALPHA);
         }
-        if field(e, CURRENT_BET) <= 0 {
+        if (e.mem.u32(base.wrapping_add(CURRENT_BET)) as i32) <= 0 {
             e.mem.set_u32(base.wrapping_add(CURRENT_BET), 0);
             tile_alpha(e, 7, HIDDEN_ALPHA);
         }

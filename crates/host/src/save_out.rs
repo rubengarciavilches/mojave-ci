@@ -639,8 +639,10 @@ pub fn jobs(e: &Engine, watch: &mut Watch, dir: Option<&Path>, prefs: Option<&Pa
         watch.removed.remove(key);
         let job = match (save, dir, prefs) {
             (true, Some(dir), _) => {
-                // The game's name is code page bytes: written under this system's text for it,
-                // as the game's next run reads its paths (`Имя.fos` for `C8 EC FF .fos` on 1251).
+                // The game's name is code page bytes: written under the code page's text for it,
+                // as Windows names the file (`Имя.fos` for `C8 EC FF .fos` on 1251, `Её.fos` for
+                // `C5 B8 .fos`, though those bytes also read as UTF-8). The game's next run lists
+                // it by the same bytes and opens it by them.
                 let name = disk.entries.get(key).map_or_else(
                     || engine_platform::files::host_name(key),
                     engine_platform::files::Entry::host_name,
@@ -1427,6 +1429,126 @@ mod tests {
         );
         engine_platform::files::measured_page_on_this_thread(None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The folder `dir` as the game's paths name it.
+    fn game_folder(dir: &Path) -> Vec<u8> {
+        #[cfg(windows)]
+        let named = dir.to_string_lossy().into_owned();
+        #[cfg(not(windows))]
+        let named = engine_core::exe::game_view(&dir.to_string_lossy());
+        named.into_bytes()
+    }
+
+    /// The names a later run's `FindFirstFileA`/`FindNextFileA` give for `*.fos` in `dir`.
+    fn listed_saves(e: &mut Engine, dir: &Path) -> Vec<Vec<u8>> {
+        use engine::Ptr;
+        use engine_platform::files::{find_close, find_first_file_a, find_next_file_a};
+        let query = e.mem.alloc(0x400);
+        e.mem
+            .set_cstr(query, &[game_folder(dir).as_slice(), b"\\*.fos"].concat());
+        let data = e.mem.alloc(0x200);
+        let handle = find_first_file_a(e, Ptr::new(query), Ptr::new(data));
+        assert_ne!(handle, engine_platform::files::INVALID_HANDLE_VALUE);
+        let mut names = vec![e.mem.cstr(data + 0x2c)];
+        while find_next_file_a(e, handle, Ptr::new(data)) != 0 {
+            names.push(e.mem.cstr(data + 0x2c));
+        }
+        find_close(e, handle);
+        names
+    }
+
+    /// Review of #49: a save named `game_name` (code page bytes on `page`; its key's name
+    /// `key_name`, only ASCII letters lower case) is copied under `text`; a later run lists it by
+    /// the same bytes, opens it by them and, deleting it, removes the copy, with `beside` (a file
+    /// named by the bytes' UTF-8 reading, say) kept.
+    fn round_trip(page: u32, game_name: &[u8], key_name: &[u8], text: &str, beside: Option<&str>) {
+        let dir = std::env::temp_dir().join(format!(
+            "nv-save-round-{page}-{}-{}",
+            key_name[3],
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        if let Some(beside) = beside {
+            std::fs::write(dir.join(beside), b"beside").unwrap();
+        }
+        engine_platform::files::measured_page_on_this_thread(Some(page));
+        let key = [
+            br"c:\scratch\my games\falloutnv\saves\".as_slice(),
+            key_name,
+        ]
+        .concat();
+        // This run writes the save.
+        let mut e = Engine::new();
+        put(&mut e, &key, b"FO3SAVEGAME");
+        engine_platform::state_mut(&mut e.kernel.platform)
+            .disk
+            .entries
+            .insert(key.clone(), entry(game_name, 11));
+        let lines = look(&e, &mut Watch::default(), Some(&dir), None);
+        assert_eq!(lines, [format!("NV_SAVE_OUT: copied {text}")]);
+        assert_eq!(std::fs::read(dir.join(text)).unwrap(), b"FO3SAVEGAME");
+        // A later run lists it by the game's bytes and opens it by them.
+        let mut later = Engine::new();
+        let listed = listed_saves(&mut later, &dir);
+        assert!(listed.iter().any(|name| name == game_name), "{listed:?}");
+        let path = [game_folder(&dir).as_slice(), b"\\", game_name].concat();
+        assert_eq!(
+            engine_platform::files::read_whole(&later, &path).as_deref(),
+            Some(b"FO3SAVEGAME".as_slice())
+        );
+        // And deletes it: the copy goes, the file beside it stays.
+        {
+            let disk = &mut engine_platform::state_mut(&mut later.kernel.platform).disk;
+            disk.deleted.insert(key.clone());
+            disk.gone(&key);
+        }
+        let lines = look(&later, &mut Watch::default(), Some(&dir), None);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(
+            lines[0].eq_ignore_ascii_case(&format!("NV_SAVE_OUT: copied {text} (deleted)")),
+            "{lines:?}"
+        );
+        assert!(!dir.join(text).exists());
+        if let Some(beside) = beside {
+            assert_eq!(std::fs::read(dir.join(beside)).unwrap(), b"beside");
+        }
+        engine_platform::files::measured_page_on_this_thread(None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `C5 B8` is `Её` on 1251, and as UTF-8 `Ÿ`: the copy is `Её.fos`, and a later run finds it
+    /// beside a `Ÿ.fos`.
+    #[test]
+    fn a_save_whose_bytes_read_as_utf8_keeps_its_code_page_name_on_1251() {
+        round_trip(
+            1251,
+            b"\xc5\xb8.fos",
+            b"\xc5\xb8.fos",
+            "Её.fos",
+            Some("Ÿ.fos"),
+        );
+    }
+
+    /// `43 61 66 C3 A9` is `CafÃ©` on 1252, and as UTF-8 `Café`: the copy is `CafÃ©.fos`, and a
+    /// later run finds it, and deletes it alone, beside a `Café.fos`.
+    #[test]
+    fn a_save_whose_bytes_read_as_utf8_keeps_its_code_page_name_on_1252() {
+        round_trip(
+            1252,
+            b"Caf\xc3\xa9.fos",
+            b"caf\xc3\xa9.fos",
+            "CafÃ©.fos",
+            Some("Café.fos"),
+        );
+    }
+
+    /// `É` (`C9` on 1252) stays upper case in the key (`caf\xc9.fos`, only ASCII letters lower
+    /// case): a later run still finds the copy `CafÉ.fos` and deletes it.
+    #[test]
+    fn a_save_with_a_capital_outside_ascii_is_found_by_its_key() {
+        round_trip(1252, b"Caf\xc9.fos", b"caf\xc9.fos", "CafÉ.fos", None);
     }
 
     /// The bytes a job carries are the run's bytes when the look was made: the game writing the

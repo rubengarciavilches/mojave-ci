@@ -158,14 +158,7 @@ pub fn shell_execute_a(
         );
         return 0;
     }
-    let opens = !op.is_null() && e.mem.cstr(op.addr()) == b"open";
-    if opens
-        && name.to_ascii_lowercase().ends_with(b".fos.txt")
-        && super::files::made_in_this_run(e, &name)
-    {
-        eprintln!("The game opened its save report {file}: written, not opened");
-        return SHELL_EXECUTE_OPENED;
-    }
+    let _ = (op, name, SHELL_EXECUTE_OPENED);
     panic!("ShellExecuteA({file:?}) is not provided")
 }
 

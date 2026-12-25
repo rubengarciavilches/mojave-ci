@@ -559,7 +559,7 @@ fn prefs_file() -> Option<&'static Path> {
 /// `save NAME 1` writes it beside the save, `00853a30`, and the game's delete of the save,
 /// `00850360`, leaves it, so a deleted report is only one the game wrote again).
 fn is_save(key: &[u8]) -> bool {
-    key.ends_with(b".fos") || key.ends_with(b".nvse") || key.ends_with(b".fos.txt")
+    key.ends_with(b".fos") || key.ends_with(b".nvse")
 }
 
 /// The game's `FalloutPrefs.ini` (what `NV_PREFS_OUT` copies).

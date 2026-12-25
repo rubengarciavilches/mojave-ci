@@ -361,13 +361,15 @@ fn particles_resolve_added() {
         .assert_same();
 }
 
+/// `GetRTTI` takes no argument (the exe reads neither `ecx` nor the stack), so it is called with
+/// no word, as the comparison with the original calls it.
 #[test]
 fn particles_data_rtti() {
-    Diff::new(entry!(0x00c2_4e90, data::data_rtti(Ptr<_>) -> Ptr<_>))
+    Diff::new(entry!(0x00c2_4e90, data::data_rtti() -> Ptr<_>))
         .emission(other_threads)
         .setup(|e, _| {
             emission_stand_ins(e, &[]);
-            vec![0x55]
+            Vec::new()
         })
         .run()
         .assert_same();
@@ -515,17 +517,15 @@ fn particles_controller_rttis() {
     })
     .run()
     .assert_same();
-    Diff::new(entry!(
-        0x00c2_9d40,
-        emitter_ctlr::active_ctlr_rtti(Ptr<_>) -> u32
-    ))
-    .emission(other_threads)
-    .setup(|e, _| {
-        emission_stand_ins(e, &[]);
-        vec![0x55]
-    })
-    .run()
-    .assert_same();
+    // No argument, as `particles_data_rtti`.
+    Diff::new(entry!(0x00c2_9d40, emitter_ctlr::active_ctlr_rtti() -> u32))
+        .emission(other_threads)
+        .setup(|e, _| {
+            emission_stand_ins(e, &[]);
+            Vec::new()
+        })
+        .run()
+        .assert_same();
 }
 
 #[test]

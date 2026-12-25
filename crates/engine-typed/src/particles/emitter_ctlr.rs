@@ -126,11 +126,7 @@ pub(crate) fn controller_rtti(e: &mut Engine, controller: u32) -> u32 {
             emitter_ctlr_rtti(e, Ptr::new(controller))
         )
         .addr(),
-        0x00c2_9d40 => typed_call!(
-            FAMILY,
-            0x00c2_9d40,
-            active_ctlr_rtti(e, Ptr::new(controller))
-        ),
+        0x00c2_9d40 => typed_call!(FAMILY, 0x00c2_9d40, active_ctlr_rtti(e); words controller),
         _ => e.vcall(controller, 0x08, &[]).u32(),
     }
 }
@@ -360,7 +356,7 @@ pub fn emitter_ctlr_rtti(_e: &mut Engine, _this: Ptr) -> Ptr {
 
 // Typed from 00c29d40
 /// `NiPSysModifierActiveCtlr::GetRTTI`: the class's `NiRTTI` record.
-pub fn active_ctlr_rtti(_e: &mut Engine, _this: Ptr) -> u32 {
+pub fn active_ctlr_rtti(_e: &mut Engine) -> u32 {
     ACTIVE_CTLR_RTTI
 }
 

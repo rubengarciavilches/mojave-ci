@@ -524,7 +524,7 @@ fn funcs() -> Vec<(u32, AbiFn)> {
         entry!(0x00c1_bb90, emitter_ctlr::blend_item_time(Ptr, u8) -> f32),
         entry!(0x0063_9b60, emitter_ctlr::birth_rate_interpolator(Ptr) -> u32),
         entry!(0x00c1_c2f0, emitter_ctlr::emitter_ctlr_rtti(Ptr) -> Ptr),
-        entry!(0x00c2_9d40, emitter_ctlr::active_ctlr_rtti(Ptr) -> u32),
+        entry!(0x00c2_9d40, emitter_ctlr::active_ctlr_rtti() -> u32),
         entry!(
             0x00c3_2cb0,
             emitter_ctlr::bool_ctlr_update(Ptr<NiTimeController>, Ptr)
@@ -561,7 +561,7 @@ fn funcs() -> Vec<(u32, AbiFn)> {
         entry!(0x00c1_d170, mesh_emitter::skinned_refresh(Ptr, Ptr) -> bool),
         entry!(0x00c2_4ea0, data::add_particle(Ptr<NiPSysData>) -> u16),
         entry!(0x00c2_4d20, data::resolve_added(Ptr<NiPSysData>)),
-        entry!(0x00c2_4e90, data::data_rtti(Ptr) -> Ptr),
+        entry!(0x00c2_4e90, data::data_rtti() -> Ptr),
         entry!(
             0x00a9_64c0,
             data::particles_remove_particle(Ptr<NiPSysData>, u32)

@@ -97,6 +97,8 @@ const MARK_TRANSLATION: &str = "// Translated from ";
 #[derive(Default, Clone)]
 struct Source {
     name: String,
+    /// The type it answers, "" for none.
+    ret: String,
     /// Whether each word it takes is a pointer (`Ptr`, a reference), when its signature says.
     params: Option<Vec<bool>>,
     /// The literals it compares with (`==`, `<`, a match arm, a range's end).
@@ -325,6 +327,8 @@ fn params(lines: &[&str]) -> Option<Vec<bool>> {
         let ty = p.split_once(':').map_or(*p, |(_, t)| t).trim();
         if ["f64", "u64", "i64"].contains(&ty) {
             words.extend([false, false]);
+        } else if ty.ends_with("ScriptArgs") {
+            words.extend([true; 8]);
         } else {
             words.push(ty.starts_with("Ptr") || ty.starts_with('&'));
         }
@@ -377,6 +381,14 @@ fn source_at(path: &Path, offset: usize) -> Source {
     if let Some(k) = (start + 1..end).find(|&k| top_fn_name(lines[k]).is_some()) {
         source.name = top_fn_name(lines[k]).unwrap_or("").to_string();
         source.params = params(&lines[k..end]);
+        let head: String = (lines[k..end].iter())
+            .map(|l| l.split("//").next().unwrap_or(""))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let head = head.split('{').next().unwrap_or("");
+        source.ret = head
+            .rsplit_once("->")
+            .map_or(String::new(), |(_, t)| t.trim().to_string());
     }
     let mut seen = HashSet::new();
     collect(
@@ -647,7 +659,12 @@ fn build(e: &mut Engine, ctx: &Ctx, w: &World) -> Vec<u32> {
     for (k, &at) in callees.iter().enumerate() {
         let slots = ANSWERS + k as u32 * LOOPS * 4;
         let count = Rc::clone(&count);
-        e.register_double(at, move |e: &mut Engine, _: &[u32]| {
+        e.register_double(at, move |e: &mut Engine, words: &[u32]| {
+            CALLED.with(|log| {
+                if let Some(log) = log.borrow_mut().as_mut() {
+                    log.push((at, words.to_vec()));
+                }
+            });
             let mut count = count.borrow_mut();
             let ran = count.entry(at).or_default();
             *ran += 1;
@@ -666,6 +683,90 @@ fn build(e: &mut Engine, ctx: &Ctx, w: &World) -> Vec<u32> {
         });
     }
     w.args.clone()
+}
+
+thread_local! {
+    /// The calls to made-up callees with their words, while a world is recorded.
+    static CALLED: RefCell<Option<Vec<(u32, Vec<u32>)>>> = const { RefCell::new(None) };
+}
+
+/// Writes what the translation does in each world to `FUZZ_DUMP`, for a run of the executable elsewhere: address,
+/// return types, seed, words, made-up callees in order, words set, eax, edx, st0's bits, a stack address, calls, stores.
+fn dump(ctx: &Ctx, worlds: &[World]) {
+    static FILE: LazyLock<Option<Mutex<std::fs::File>>> = LazyLock::new(|| {
+        let path = std::env::var_os("FUZZ_DUMP")?;
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .ok()?;
+        Some(Mutex::new(file))
+    });
+    let Some(file) = FILE.as_ref() else {
+        return;
+    };
+    let hex = |words: &[u32]| {
+        (words.iter())
+            .map(|v| format!("{v:x}"))
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    let native = source_of(&INDEX.native, ctx.addr).ret;
+    let translation = source_of(&INDEX.translation, ctx.addr).ret;
+    let mut text = String::new();
+    for w in worlds {
+        let mut e = Engine::new_untyped_from_kept_table();
+        let stack = e.with_stack(8, |_, p| p.addr());
+        e.tls();
+        set_x87_control_word(&mut e, DEFAULT_CONTROL_WORD);
+        let args = build(&mut e, ctx, w);
+        e.mem.limit_work(WORK);
+        CALLED.with(|log| *log.borrow_mut() = Some(Vec::new()));
+        let (run, accesses) =
+            accesses_of(|| catch_unwind(AssertUnwindSafe(|| e.call(ctx.addr, &args))));
+        let calls = CALLED
+            .with(|log| log.borrow_mut().take())
+            .unwrap_or_default();
+        set_control_word(DEFAULT_CONTROL_WORD);
+        let Ok(ret) = run else {
+            continue;
+        };
+        let stored: BTreeSet<u32> = (accesses.iter())
+            .filter(|a| a.store)
+            .flat_map(|a| a.at..a.at.saturating_add(u32::from(a.bytes)))
+            .collect();
+        if stored.len() > 4096 || calls.len() > 400 {
+            continue;
+        }
+        let Ok(stores) = catch_unwind(AssertUnwindSafe(|| {
+            (stored.iter())
+                .map(|&at| format!("{at:x}={:x}", e.mem.u8(at)))
+                .collect::<Vec<_>>()
+                .join(",")
+        })) else {
+            continue;
+        };
+        let callees: Vec<u32> = ctx.answers.iter().chain(&w.functions).copied().collect();
+        let set: Vec<String> = (w.mem.iter())
+            .map(|(at, (n, v))| format!("{at:x}:{n}:{v:x}"))
+            .collect();
+        let calls: Vec<String> = (calls.iter())
+            .map(|(at, words)| format!("{at:x}({})", hex(words)))
+            .collect();
+        text += &format!(
+            "{:08x}\t{native}|{translation}\t{:x}\t{}\t{}\t{}\t{:x}\t{:x}\t{:x}\t{stack:x}\t{}\t{stores}\n",
+            ctx.addr,
+            w.seed,
+            hex(&w.args),
+            hex(&callees),
+            set.join(","),
+            ret.eax,
+            ret.edx,
+            ret.st0.to_bits(),
+            calls.join(";"),
+        );
+    }
+    let _ = file.lock().unwrap().write_all(text.as_bytes());
 }
 
 fn stop_text(payload: &(dyn std::any::Any + Send)) -> String {
@@ -1391,6 +1492,7 @@ fn mode(native: (u32, AbiFn), ctx: Ctx, budget: Budget, wants: &'static [Want]) 
             best,
         };
     }
+    dump(&ctx, &worlds);
     let worlds = Rc::new(worlds);
     let report = compare_worlds(native, Rc::new(ctx), Rc::clone(&worlds));
     ModeResult {

@@ -2311,11 +2311,11 @@ pub fn fn_005dea80(e: &mut Engine, a: ScriptArgs) -> bool {
 /// result double (`PutNumericIDInDouble`). Always succeeds.
 pub fn fn_005deaa0(e: &mut Engine, a: ScriptArgs) -> bool {
     e.mem.set_f64(a.result.addr(), 0.0);
-    if !a.containing_obj.is_null()
-        && e.vcall(a.containing_obj.addr(), VSLOT_IS_ACTOR, &args![])
+    if !a.this_obj.is_null()
+        && e.vcall(a.this_obj.addr(), VSLOT_IS_ACTOR, &args![])
             .bool()
     {
-        let record = e.call(ACTOR_RECORD, &args![a.containing_obj]).u32();
+        let record = e.call(ACTOR_RECORD, &args![a.this_obj]).u32();
         if record != 0 {
             let form = e.mem.u32(record + 4);
             if form != 0 {

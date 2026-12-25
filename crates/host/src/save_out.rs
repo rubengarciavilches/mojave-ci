@@ -639,12 +639,12 @@ pub fn jobs(e: &Engine, watch: &mut Watch, dir: Option<&Path>, prefs: Option<&Pa
         watch.removed.remove(key);
         let job = match (save, dir, prefs) {
             (true, Some(dir), _) => {
-                // The game's name is code page bytes: written under this system's text for it,
-                // as the game's next run reads its paths (`Имя.fos` for `C8 EC FF .fos` on 1251).
-                let name = disk.entries.get(key).map_or_else(
-                    || engine_platform::files::host_name(key),
-                    engine_platform::files::Entry::host_name,
-                );
+                let name = key.rsplit(|&b| b == b'\\').next().unwrap_or(key);
+                let name = String::from_utf8_lossy(name).into_owned();
+                let name = disk
+                    .entries
+                    .get(key)
+                    .map_or(name, |entry| entry.name.clone());
                 watch.names.insert(key.clone(), name.clone());
                 Job::Write {
                     key: key.clone(),
@@ -674,19 +674,16 @@ pub fn jobs(e: &Engine, watch: &mut Watch, dir: Option<&Path>, prefs: Option<&Pa
             }
             watch.removed.insert(key.clone());
             watch.done.remove(key);
+            let name = key.rsplit(|&b| b == b'\\').next().unwrap_or(key);
+            let name = String::from_utf8_lossy(name).into_owned();
             // Off Windows the name the copy was written under in this run (the key is lower
             // case, and Linux compares names exactly); a copy from an earlier run is found by
-            // the delete itself ([`run_checked`]), under the key's name read as the copy was
-            // written ([`engine_platform::files::host_name`]: only its ASCII letters lower case).
-            // Windows compares without case: as before.
+            // the delete itself ([`run_checked`]). Windows compares without case: as before.
             let written = watch.names.remove(key);
             #[cfg(not(windows))]
-            let name = written.unwrap_or_else(|| engine_platform::files::host_name(key));
+            let name = written.unwrap_or(name);
             #[cfg(windows)]
-            let name = {
-                let _ = written;
-                engine_platform::files::host_name(key)
-            };
+            let _ = written;
             jobs.push(Job::Remove {
                 key: key.clone(),
                 target: dir.join(&name),

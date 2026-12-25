@@ -8,7 +8,7 @@ use crate::culling::layout::NiPoint3;
 use crate::native::{float_precision, to_float, Real};
 use engine_core::ptr::Ptr;
 use engine_core::typed::leaf;
-use engine_core::x87::{x87_div, x87_load32, x87_step, x87_store32};
+use engine_core::x87::{x87_div, x87_load32, x87_m32, x87_step, x87_store32};
 use engine_core::{args, typed_call, Engine};
 
 /// The `double` of the float 0.001 the crossing test compares with (`01016978`).
@@ -597,7 +597,9 @@ pub fn height_in(
 ) -> bool {
     let mut difference = 0.0f32;
     let inside = barycentric(e, [p1, p2, p3], point, above, below, |e, height| {
-        difference = height - e.get(point, NiPoint3::z);
+        // `FLD height; FSUB point.z; FSTP float` (006b9e40..006b9e49).
+        let z = x87_m32(e.get(point, NiPoint3::z).to_bits());
+        difference = (x87_step(f64::from(height)) - z).single();
         difference
     });
     if inside {

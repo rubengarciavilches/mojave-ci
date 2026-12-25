@@ -5371,6 +5371,39 @@ fn rounding_height_in() {
 }
 
 #[test]
+fn rounding_height_in_tiny_weight() {
+    // Worked out from the exe's instructions by hand, on the main thread: corners (0x45, 4, 5),
+    // (6, 0x30000000, 0x30000020), (0x30000040, 0x30000060, 0x30000080) and the point (0, 1, 2),
+    // all but the 0x3000xxxx words denormals, limits 1.5. The determinant is -0x1.00008p-62, its
+    // inverse 0xde7fff80. For the third weight the FMULs at 006b9df9 and 006b9dff keep
+    // 0x1.14p-174 and 0x1.2p-294 in the x87's exponent range, and after the FSUBP and the FMUL by
+    // the inverse (006b9e02, 006b9e04) it stores -0x1.13ff76p-112 (0x8789ffbb): below zero, so
+    // false (006b9e0d..006b9e1c) and nothing stored. Float arithmetic flushes both products to
+    // zero, the weight is -0, and the test passes with 3 (a denormal) stored.
+    let mut e = Engine::new_untyped_for_test();
+    let p1 = point(&mut e, [0x45, 4, 5]);
+    let p2 = point(&mut e, [6, 0x3000_0000, 0x3000_0020]);
+    let p3 = point(&mut e, [0x3000_0040, 0x3000_0060, 0x3000_0080]);
+    let p = point(&mut e, [0, 1, 2]);
+    let out = e.mem.alloc(4);
+    e.mem.set_u32(out, 0x5555_5555);
+    engine_core::units::crt::set_x87_control_word(&mut e, MAIN_THREAD);
+    let inside = pov::height_in(
+        &mut e,
+        Ptr::new(p1),
+        Ptr::new(p2),
+        Ptr::new(p3),
+        Ptr::new(p),
+        Ptr::new(out),
+        1.5,
+        1.5,
+    );
+    engine_core::units::crt::set_x87_control_word(&mut e, OTHER_THREADS);
+    assert!(!inside);
+    assert_eq!(e.mem.u32(out), 0x5555_5555);
+}
+
+#[test]
 fn rounding_sphere_tangents() {
     // Two spheres of radius 0 (no division) whose centres differ by (0x3f83778e, 0x3fb97894): the
     // outer tangent's first direction is 0x3f50da81 rounded each step and 0x3f50da82 once.

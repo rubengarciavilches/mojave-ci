@@ -5,16 +5,14 @@ use super::layout::{
     link_field, vertex_field, CutterEdge, EdgeInfo, MeshEdge, NavMesh, NavMeshGrid, NavMeshInfo,
     NavMeshPortal, NavMeshTriangle, PathingAvoidNode, Point2, SimpleArray, StaticAvoidNode,
 };
-use super::{
-    copy_point, double_global, float, float_global, get, low_word, real, FAMILY, FLOAT_MAX,
-};
+use super::{copy_point, double_global, float, float_global, get, low_word, FAMILY, FLOAT_MAX};
 use crate::culling::layout::NiPoint3;
 use crate::native::{float_precision, to_float, Real};
 use engine_core::ptr::Ptr;
 use engine_core::typed::leaf;
 use engine_core::types::NiTPointerMap;
 use engine_core::x87::x87_step;
-use engine_core::x87::{fistp_chop64, x87_quiet};
+use engine_core::x87::{fistp_chop64, x87_load32, x87_m32, x87_quiet};
 use engine_core::{args, typed_call, Engine};
 
 /// Constructs the portal record before its data is loaded.
@@ -510,9 +508,9 @@ pub(crate) fn product_below_zero(p: f32, q: f32) -> bool {
 /// The barycentric height test the triangle height and `006b9cf0` share: with the corners `a`, `b`,
 /// `c` and the point `p`, false when the triangle is flat in x and y (an ordered zero) or a weight is
 /// below zero; else the height `w0 * a.z + w1 * b.z + w2 * c.z` goes to `store`, which returns the
-/// difference to test, and that has to lie in `[-below, above]` (a NaN passes). The determinant,
-/// weights and height in `R` (the running thread's precision, [`Real`]); the differences and the
-/// inverse, one operation each, in plain `f32`.
+/// difference to test, and that has to lie in `[-below, above]` (a NaN passes). Every step on the
+/// x87 ([`x87_step`]): at the thread's precision with the x87's exponent range, and its choice where
+/// two NaNs meet.
 #[allow(clippy::neg_cmp_op_on_partial_ord)] // NaN-aware as the exe: an unordered comparison takes its branch.
 pub(crate) fn barycentric(
     e: &mut Engine,
@@ -522,12 +520,7 @@ pub(crate) fn barycentric(
     below: f32,
     store: impl FnOnce(&mut Engine, f32) -> f32,
 ) -> bool {
-    let height = if float_precision() {
-        barycentric_height::<f32>(e, corners, p)
-    } else {
-        barycentric_height::<f64>(e, corners, p)
-    };
-    let Some(height) = height else {
+    let Some(height) = barycentric_height(e, corners, p) else {
         return false;
     };
     let difference = store(e, height);
@@ -539,39 +532,47 @@ pub(crate) fn barycentric(
     !(difference < -below)
 }
 
-/// [`barycentric`]'s height in `R`, stored to a float; `None` for a flat triangle or a negative
-/// weight.
+/// [`barycentric`]'s height, stored to a float; `None` for a flat triangle or a negative weight.
 #[inline(always)]
-fn barycentric_height<R: Real>(
-    e: &Engine,
-    corners: [Ptr<NiPoint3>; 3],
-    p: Ptr<NiPoint3>,
-) -> Option<f32> {
-    let [a, b, c] = corners;
+fn barycentric_height(e: &Engine, corners: [Ptr<NiPoint3>; 3], p: Ptr<NiPoint3>) -> Option<f32> {
+    let bits =
+        |q: Ptr<NiPoint3>| [NiPoint3::x, NiPoint3::y, NiPoint3::z].map(|f| e.get(q, f).to_bits());
+    let [a, b, c] = corners.map(bits);
+    let p = bits(p);
+    // `FLD q[i]`: a signalling NaN quieted; `FSUB`/`FMUL q[i]`: the float in memory, still
+    // signalling.
+    let load = |q: [u32; 3], i: usize| x87_step(x87_load32(q[i]));
+    let operand = |q: [u32; 3], i: usize| x87_m32(q[i]);
+    let (x, y, z) = (0, 1, 2);
     // `(b - a) x (c - a)` with the second product's factors the other way round, `(c.x - a.x) *
     // (b.y - a.y)`, as the exe loads them.
-    let (pb, pc, pa) = (xy::<R>(e, b), xy::<R>(e, c), xy::<R>(e, a));
-    let det = float((pb[0] - pa[0]) * (pc[1] - pa[1]) - (pc[0] - pa[0]) * (pb[1] - pa[1]));
+    let first = (load(b, x) - operand(a, x)) * (load(c, y) - operand(a, y));
+    let second = (load(c, x) - operand(a, x)) * (load(b, y) - operand(a, y));
+    let det = (first - second).single();
     // FCOMP 0.0; TEST AH,0x44; JP: off on an ordered zero.
     if det == 0.0 {
         return None;
     }
-    let sub = |q: Ptr<NiPoint3>, f| e.get(q, f) - e.get(p, f);
-    let bx = sub(b, NiPoint3::x);
-    let cx = sub(c, NiPoint3::x);
-    let by = sub(b, NiPoint3::y);
-    let cy = sub(c, NiPoint3::y);
-    let inverse: R = real(1.0 / det);
+    // `FLD q[i]; FSUB p[i]; FSTP float`.
+    let sub = |q: [u32; 3], i: usize| (load(q, i) - operand(p, i)).single();
+    let bx = sub(b, x);
+    let cx = sub(c, x);
+    let by = sub(b, y);
+    let cy = sub(c, y);
+    // `FLD det; FLD1; FDIVRP; FSTP float`.
+    let inverse = f64::from((x87_step(1.0) / f64::from(det)).single());
+    // `FLD u; FMUL v; FLD s; FMUL t; FSUBP; FMUL inverse; FSTP float`.
     let weight = |u: f32, v: f32, s: f32, t: f32| {
-        float((real::<R>(u) * real(v) - real::<R>(s) * real(t)) * inverse)
+        ((x87_step(f64::from(u)) * f64::from(v) - x87_step(f64::from(s)) * f64::from(t)) * inverse)
+            .single()
     };
     // FCOMP 0.0; TEST AH,5; JP: off when below zero.
     let w0 = weight(bx, cy, cx, by);
     if w0 < 0.0 {
         return None;
     }
-    let ax = sub(a, NiPoint3::x);
-    let ay = sub(a, NiPoint3::y);
+    let ax = sub(a, x);
+    let ay = sub(a, y);
     let w1 = weight(cx, ay, ax, cy);
     if w1 < 0.0 {
         return None;
@@ -580,10 +581,10 @@ fn barycentric_height<R: Real>(
     if w2 < 0.0 {
         return None;
     }
-    let z0 = real::<R>(w0) * get(e, a, NiPoint3::z);
-    let z1 = real::<R>(w1) * get(e, b, NiPoint3::z);
-    let z2 = real::<R>(w2) * get(e, c, NiPoint3::z);
-    Some(float(z0 + z1 + z2))
+    let z0 = x87_step(f64::from(w0)) * operand(a, z);
+    let z1 = x87_step(f64::from(w1)) * operand(b, z);
+    let z2 = x87_step(f64::from(w2)) * operand(c, z);
+    Some((z0 + z1 + z2).single())
 }
 
 // Typed from 00697980

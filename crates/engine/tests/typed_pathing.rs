@@ -48629,6 +48629,11 @@ fn b28_arc_cost() {
                 [bits(case, 2), bits(case, 3), 0],
                 0x4120_0000,
             );
+            // Word 0x100: `other` lists `pov` among its duplicates, so it is no blocker (the arc
+            // ends outside `other`, which shares `pov`'s center while all floats are 1).
+            if case.word(6) & 0x100 != 0 {
+                b28_duplicate(e, other, pov);
+            }
             b28_lists(e, this, &[pov, other]);
             let exclude = if case.word(6) & 8 != 0 { other } else { 0 };
             vec![
@@ -49343,6 +49348,18 @@ fn b28_pov(e: &mut Engine, kind: u32, center: [u32; 3], radius: u32) -> u32 {
     pov
 }
 
+/// `of` as the one entry of `pov`'s duplicates (+0x30). The word after it, in the array's spare
+/// capacity, is not zero: the duplicates test compares one word, not an edge's two.
+fn b28_duplicate(e: &mut Engine, pov: u32, of: u32) {
+    let buf = e.mem.alloc(8);
+    e.mem.set_u32(buf, of);
+    e.mem.set_u32(buf + 4, u32::MAX);
+    let dups = e.mem.u32(pov + 0x30);
+    e.mem.set_u32(dups + 4, buf);
+    e.mem.set_u32(dups + 8, 1);
+    e.mem.set_u32(dups + 0xc, 2);
+}
+
 #[test]
 fn b28_pov_ctor() {
     Diff::new(entry!(0x0069_e2c0, pov_search::pov_ctor(Ptr) -> Ptr))
@@ -49725,10 +49742,19 @@ fn b28_segment_cost() {
                 [bits(case, 1), bits(case, 2), 0],
                 0x4120_0000,
             );
-            b28_lists(e, this, &[pov, other]);
+            // Word 0x100: `other` lists `pov` among its duplicates, so it is no blocker (with a
+            // radius of 0.5 the segment to (1, 1, -1) crosses it while all floats are 1).
+            let extra = if case.word(4) & 0x100 != 0 {
+                e.mem.set_u32(other + 0x10, 0x3f00_0000);
+                b28_duplicate(e, other, pov);
+                point(e, [ONE, ONE, 0xbf80_0000])
+            } else {
+                case.word(3)
+            };
             let point = point(e, [bits(case, 0), bits(case, 1), bits(case, 2)]);
+            b28_lists(e, this, &[pov, other]);
             let exclude = if case.word(4) & 1 != 0 { other } else { 0 };
-            vec![this, pov, point, case.word(3), exclude]
+            vec![this, pov, point, extra, exclude]
         })
         .run()
         .assert_same();

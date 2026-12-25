@@ -102,10 +102,11 @@ pub enum List {
 }
 
 /// Keys that change nothing off Windows, so their rows show on Windows only: Windows' background
-/// slowdown (`crates/qos`: `apply_at_start` does nothing on other systems), and the shaders made
+/// slowdown (`crates/qos`: `apply_at_start` does nothing on other systems), the shaders made
 /// ready in the menus (only the real Direct3D 9 renderer does that, `engine_platform::d3d9real`'s
-/// `backend_of`, and it is a Windows API).
-const WINDOWS_ONLY: [&str; 2] = ["bNotBackground", "bShaderWarm"];
+/// `backend_of`, and it is a Windows API), and the software renderer's shader set-up (its driver
+/// name comes only from the real Direct3D 9 renderer).
+const WINDOWS_ONLY: [&str; 3] = ["bNotBackground", "bShaderWarm", "bSoftwareRendererShaders"];
 
 /// Keys whose rows are not shown: they do nothing in a play run, or are the engineers' until their
 /// checks pass. The world drawn on a second thread: the host refuses it in every play run
@@ -206,6 +207,7 @@ const PLAIN: &[(&str, &str, &str)] = &[
     ("bIOWait", "Shorter waits for loading", "The game's waits for loading (entering an area, a load, a save) end once the files are in, not up to 50 ms later."),
     ("bLoadSteps", "Smoother running between areas", "While you run between areas, loading is done in smaller steps each frame, so frame times jump less; far objects may appear a few frames later."),
     ("bDeadLightGuard", "Destroyed light crash fix", "A light destroyed while something still used it no longer stops the game (seen in fights with JIP's projectile lights)."),
+    ("bSoftwareRendererShaders", "Software renderer crash fix", "On Windows' software renderer (no graphics card, virtual machines, Windows on ARM) the first character's hair no longer stops the game."),
     ("bThreadHeap", "Faster memory handling", "The game gets memory for its objects and texts faster: the pause menu opens sooner with mods and fights stutter less."),
     ("bHalfLoadedMove", "Fast running crash fix", "Running fast across areas no longer crashes the game when a character there changes how the game runs it while it is still loading."),
     ("bPlayerHighProcess", "Very fast movement crash fix", "Moving very fast across areas no longer crashes the game when you reach an area that is still being set up."),

@@ -165,7 +165,6 @@
 00aea4d0	1	nv-rs audio thread stopped at quit
 00aff300	1	ModLimitFix,nv-rs direct file access
 00b004e0	1	ModLimitFix,nv-rs direct file access
-00b4f710	1	nv-rs shaders on unknown graphics drivers
 00b54090	0	DepthResolve
 00bb4740	0	nv-rs dead lights in a light list
 00bdf3e0	0	VanillaPlusTerrain

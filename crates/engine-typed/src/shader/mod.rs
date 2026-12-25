@@ -169,6 +169,7 @@ pub mod sky_blend;
 pub mod sky_constants;
 pub mod sky_programs;
 pub mod sky_property;
+pub mod software_renderer;
 pub mod splatter;
 pub mod splatter_property;
 pub mod state;

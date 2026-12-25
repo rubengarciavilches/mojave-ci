@@ -892,7 +892,9 @@ pub fn configure_device(
                 Some((4u32, 6u32, 2u32))
             } else if has_prefix(e, PREFIX_NV, 2) {
                 Some((3, 5, 1))
-            } else if has_prefix(e, PREFIX_IG, 2) {
+            } else if has_prefix(e, PREFIX_IG, 2)
+                || super::software_renderer::warp_as_intel(e, driver, max_ps_instructions)
+            {
                 Some((3, 5, 3))
             } else {
                 None

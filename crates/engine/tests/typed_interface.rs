@@ -14167,6 +14167,50 @@ fn barter_menu_do_enter_diff() {
     .assert_same();
 }
 
+/// DoEnter on an item's tile while neither side is current, natively (`typed`) or translated: the
+/// side it enters (slot +0x10's id) when the vendor's list holds the item or, without `vendor`,
+/// when neither list does.
+fn barter_do_enter_side(typed: bool, vendor: bool) -> u32 {
+    const MENU: u32 = 0x0700_0000;
+    const VTABLE: u32 = MENU + 0x800;
+    const ITEM: u32 = MENU + 0x910;
+    const TILE: u32 = MENU + 0x920;
+    const SEEN: u32 = MENU + 0x930;
+    const ENTER_SIDE: u32 = 0x0700_2000;
+    let mut e = Engine::new_untyped_for_test();
+    e.map(MENU, 0x1000);
+    e.map(0x0119_f000, 0x1000); // the byte an entered item sets
+    e.map(0x011d_8000, 0x1000); // `pCurrItem`
+    e.mem.set_u32(MENU, VTABLE);
+    e.mem.set_u32(VTABLE + 0x10, ENTER_SIDE);
+    if vendor {
+        e.mem.set_u32(MENU + 0xd8 + 4, ITEM); // the vendor's list: its first node's item
+    }
+    e.mem.set_u32(ITEM, TILE);
+    e.mem.set_u32(SEEN, 0xcdcd_cdcd);
+    e.register_double(ENTER_SIDE, |e, w| {
+        e.mem.set_u32(SEEN, w[1]);
+        let list = if w[1] == 0 { 0xa8 } else { 0xd8 };
+        e.mem.set_u32(MENU + 0x108, MENU + list); // as DoEnter(0 or 1) does
+        Ret::default()
+    });
+    if typed {
+        interface::barter_menu::barter_menu_do_enter(&mut e, Ptr::new(MENU), 0x17, TILE);
+    } else {
+        e.call(0x0072_e370, &[MENU, 0x17, TILE]);
+    }
+    e.mem.u32(SEEN)
+}
+
+#[test]
+fn barter_menu_do_enter_item_picks_its_side() {
+    // 0072e483 passes the vendor's list (+0xd8) to 007242f0, whose answer is the side.
+    for typed in [false, true] {
+        assert_eq!(barter_do_enter_side(typed, true), 1, "typed: {typed}");
+        assert_eq!(barter_do_enter_side(typed, false), 0, "typed: {typed}");
+    }
+}
+
 #[test]
 fn barter_menu_do_leave_diff() {
     Diff::new(engine_core::entry!(

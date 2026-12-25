@@ -7,7 +7,7 @@ use super::layout::{
 };
 use super::{copy_point, double_global, float, float_global, get, low_word, FAMILY, FLOAT_MAX};
 use crate::culling::layout::NiPoint3;
-use crate::native::{float_precision, to_float, Real};
+use crate::native::{directed_rounding, float_precision, to_float, Real};
 use engine_core::ptr::Ptr;
 use engine_core::typed::leaf;
 use engine_core::types::NiTPointerMap;
@@ -538,7 +538,181 @@ fn barycentric_height(e: &Engine, corners: [Ptr<NiPoint3>; 3], p: Ptr<NiPoint3>)
     let bits =
         |q: Ptr<NiPoint3>| [NiPoint3::x, NiPoint3::y, NiPoint3::z].map(|f| e.get(q, f).to_bits());
     let [a, b, c] = corners.map(bits);
-    let p = bits(p);
+    height(a, b, c, bits(p))
+}
+
+/// [`barycentric_height`] on the words of the corners and the point. Rounding to nearest, plain
+/// arithmetic where it is shown to be the exe's ([`height_floats`] on the main thread,
+/// [`height_doubles`] on the others), else each step on the x87 ([`height_x87`]).
+#[inline(always)]
+fn height(a: [u32; 3], b: [u32; 3], c: [u32; 3], p: [u32; 3]) -> Option<f32> {
+    let plain = if directed_rounding() {
+        None
+    } else if float_precision() {
+        height_floats(a, b, c, p)
+    } else {
+        height_doubles(a, b, c, p)
+    };
+    plain.unwrap_or_else(|| height_x87(a, b, c, p))
+}
+
+/// `f32` steps that check their results: a step is the exe's on the main thread when its result is
+/// an exact zero or a float from 2^-125 up to the largest. Its operands are floats (the inputs, or
+/// results that passed), so the exact result then lies in a float's normal range, where a float
+/// rounds to the same 24 bits as the x87 with its wider exponent, and the store keeps them. A step
+/// outside that clears `exact`.
+struct CheckedFloats {
+    exact: bool,
+}
+
+impl CheckedFloats {
+    #[inline(always)]
+    fn check(&mut self, r: f32) -> f32 {
+        self.exact &= (2..=254).contains(&((r.to_bits() >> 23) & 0xff));
+        r
+    }
+
+    /// A sum of two floats is a whole number of 2^-149: zero only when exactly zero.
+    #[inline(always)]
+    fn add(&mut self, a: f32, b: f32) -> f32 {
+        let r = a + b;
+        if r == 0.0 {
+            r
+        } else {
+            self.check(r)
+        }
+    }
+
+    #[inline(always)]
+    fn sub(&mut self, a: f32, b: f32) -> f32 {
+        let r = a - b;
+        if r == 0.0 {
+            r
+        } else {
+            self.check(r)
+        }
+    }
+
+    /// A zero product is exact when a factor is zero; otherwise it underflowed.
+    #[inline(always)]
+    fn mul(&mut self, a: f32, b: f32) -> f32 {
+        let r = a * b;
+        if r == 0.0 && (a == 0.0 || b == 0.0) {
+            r
+        } else {
+            self.check(r)
+        }
+    }
+
+    #[inline(always)]
+    fn div(&mut self, a: f32, b: f32) -> f32 {
+        self.check(a / b)
+    }
+}
+
+/// [`height_x87`] on the main thread in [`CheckedFloats`]; `None` when a step before a decision
+/// or the end was outside their range (a NaN or an infinity among them).
+#[inline(always)]
+fn height_floats(a: [u32; 3], b: [u32; 3], c: [u32; 3], p: [u32; 3]) -> Option<Option<f32>> {
+    let v = |q: [u32; 3], i: usize| f32::from_bits(q[i]);
+    let (x, y, z) = (0, 1, 2);
+    let mut f = CheckedFloats { exact: true };
+    let (l, r) = (f.sub(v(b, x), v(a, x)), f.sub(v(c, y), v(a, y)));
+    let first = f.mul(l, r);
+    let (l, r) = (f.sub(v(c, x), v(a, x)), f.sub(v(b, y), v(a, y)));
+    let second = f.mul(l, r);
+    let det = f.sub(first, second);
+    if !f.exact {
+        return None;
+    }
+    if det == 0.0 {
+        return Some(None);
+    }
+    let bx = f.sub(v(b, x), v(p, x));
+    let cx = f.sub(v(c, x), v(p, x));
+    let by = f.sub(v(b, y), v(p, y));
+    let cy = f.sub(v(c, y), v(p, y));
+    let inverse = f.div(1.0, det);
+    let weight = |f: &mut CheckedFloats, u: f32, v: f32, s: f32, t: f32| {
+        let (l, r) = (f.mul(u, v), f.mul(s, t));
+        let d = f.sub(l, r);
+        f.mul(d, inverse)
+    };
+    let w0 = weight(&mut f, bx, cy, cx, by);
+    if !f.exact {
+        return None;
+    }
+    if w0 < 0.0 {
+        return Some(None);
+    }
+    let ax = f.sub(v(a, x), v(p, x));
+    let ay = f.sub(v(a, y), v(p, y));
+    let w1 = weight(&mut f, cx, ay, ax, cy);
+    if !f.exact {
+        return None;
+    }
+    if w1 < 0.0 {
+        return Some(None);
+    }
+    let w2 = weight(&mut f, ax, by, bx, ay);
+    if !f.exact {
+        return None;
+    }
+    if w2 < 0.0 {
+        return Some(None);
+    }
+    let (z0, z1, z2) = (f.mul(w0, v(a, z)), f.mul(w1, v(b, z)), f.mul(w2, v(c, z)));
+    let sum = f.add(z0, z1);
+    let height = f.add(sum, z2);
+    f.exact.then_some(Some(height))
+}
+
+/// [`height_x87`] at 53 bits in `f64`, for finite inputs: from floats, no step leaves a double's
+/// normal range (the smallest nonzero, a weight's difference of products times the inverse, is
+/// above 2^-500; the largest below 2^410), so each rounds once as the x87 does. `None` for an
+/// infinite or NaN input, and for a NaN height, the one place an invalid step (`inf - inf` after a
+/// store overflowed) can show its NaN, whose bits the x87 steps give.
+#[inline(always)]
+fn height_doubles(a: [u32; 3], b: [u32; 3], c: [u32; 3], p: [u32; 3]) -> Option<Option<f32>> {
+    if [a, b, c, p]
+        .iter()
+        .flatten()
+        .any(|&w| w & 0x7f80_0000 == 0x7f80_0000)
+    {
+        return None;
+    }
+    let v = |q: [u32; 3], i: usize| f64::from(f32::from_bits(q[i]));
+    let (x, y, z) = (0, 1, 2);
+    let first = (v(b, x) - v(a, x)) * (v(c, y) - v(a, y));
+    let second = (v(c, x) - v(a, x)) * (v(b, y) - v(a, y));
+    let det = to_float(first - second);
+    if det == 0.0 {
+        return Some(None);
+    }
+    let sub = |q: [u32; 3], i: usize| f64::from(to_float(v(q, i) - v(p, i)));
+    let (bx, cx, by, cy) = (sub(b, x), sub(c, x), sub(b, y), sub(c, y));
+    let inverse = f64::from(to_float(1.0 / f64::from(det)));
+    let weight = |u: f64, v: f64, s: f64, t: f64| f64::from(to_float((u * v - s * t) * inverse));
+    let w0 = weight(bx, cy, cx, by);
+    if w0 < 0.0 {
+        return Some(None);
+    }
+    let (ax, ay) = (sub(a, x), sub(a, y));
+    let w1 = weight(cx, ay, ax, cy);
+    if w1 < 0.0 {
+        return Some(None);
+    }
+    let w2 = weight(ax, by, bx, ay);
+    if w2 < 0.0 {
+        return Some(None);
+    }
+    let height = to_float(w0 * v(a, z) + w1 * v(b, z) + w2 * v(c, z));
+    (!height.is_nan()).then_some(Some(height))
+}
+
+/// [`barycentric_height`] with each step on the x87.
+#[inline(never)]
+fn height_x87(a: [u32; 3], b: [u32; 3], c: [u32; 3], p: [u32; 3]) -> Option<f32> {
     // `FLD q[i]`: a signalling NaN quieted; `FSUB`/`FMUL q[i]`: the float in memory, still
     // signalling.
     let load = |q: [u32; 3], i: usize| x87_step(x87_load32(q[i]));
@@ -2826,4 +3000,52 @@ pub fn pov_map_delete(e: &mut Engine, this: Ptr<NiTPointerMap>, flags: u32) -> P
         e.call(OPERATOR_DELETE, &args![this]);
     }
     this
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{height, height_x87};
+    use engine_core::x87::{control_word, set_control_word};
+
+    /// Coordinates around the edges of [`super::CheckedFloats`] and [`super::height_doubles`]: zero,
+    /// 2^-63 and its neighbours (products at 2^-126), one and its neighbour (near flat triangles),
+    /// 2^63 and the float below it, the smallest subnormal and an infinity.
+    const EDGES: [u32; 10] = [
+        0,
+        0x2000_0000,
+        0x2000_0001,
+        0x1fff_ffff,
+        0x3f80_0000,
+        0x3f80_0001,
+        0x5f00_0000,
+        0x5eff_ffff,
+        0x0000_0001,
+        0x7f80_0000,
+    ];
+
+    /// The barycentric height's plain arithmetic gives what the x87 steps give on triangles and
+    /// points made of the edge coordinates with either sign, at both precisions. Letting a step
+    /// result down to 2^-126 through, or taking every zero product as exact, fails this.
+    #[test]
+    fn height_takes_plain_arithmetic_only_where_it_is_the_x87s() {
+        let saved = control_word();
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        for word in [0x007f, 0x027f] {
+            set_control_word(word);
+            for _ in 0..200_000 {
+                let mut q = [[0u32; 3]; 4];
+                for v in q.iter_mut().flatten() {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 7;
+                    seed ^= seed << 17;
+                    *v = EDGES[(seed % 10) as usize] | (seed >> 8) as u32 & 0x8000_0000;
+                }
+                let [a, b, c, p] = q;
+                let got = height(a, b, c, p).map(f32::to_bits);
+                let x87 = height_x87(a, b, c, p).map(f32::to_bits);
+                assert_eq!(got, x87, "{q:08x?} {word:04x}");
+            }
+        }
+        set_control_word(saved);
+    }
 }

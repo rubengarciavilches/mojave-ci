@@ -5371,6 +5371,39 @@ fn rounding_height_in() {
 }
 
 #[test]
+fn rounding_height_in_tiny_weight() {
+    // Worked out from the exe's instructions by hand, on the main thread: corners (0x45, 4, 5),
+    // (6, 0x30000000, 0x30000020), (0x30000040, 0x30000060, 0x30000080) and the point (0, 1, 2),
+    // all but the 0x3000xxxx words denormals, limits 1.5. The determinant is -0x1.00008p-62, its
+    // inverse 0xde7fff80. For the third weight the FMULs at 006b9df9 and 006b9dff keep
+    // 0x1.14p-174 and 0x1.2p-294 in the x87's exponent range, and after the FSUBP and the FMUL by
+    // the inverse (006b9e02, 006b9e04) it stores -0x1.13ff76p-112 (0x8789ffbb): below zero, so
+    // false (006b9e0d..006b9e1c) and nothing stored. Float arithmetic flushes both products to
+    // zero, the weight is -0, and the test passes with 3 (a denormal) stored.
+    let mut e = Engine::new_untyped_for_test();
+    let p1 = point(&mut e, [0x45, 4, 5]);
+    let p2 = point(&mut e, [6, 0x3000_0000, 0x3000_0020]);
+    let p3 = point(&mut e, [0x3000_0040, 0x3000_0060, 0x3000_0080]);
+    let p = point(&mut e, [0, 1, 2]);
+    let out = e.mem.alloc(4);
+    e.mem.set_u32(out, 0x5555_5555);
+    engine_core::units::crt::set_x87_control_word(&mut e, MAIN_THREAD);
+    let inside = pov::height_in(
+        &mut e,
+        Ptr::new(p1),
+        Ptr::new(p2),
+        Ptr::new(p3),
+        Ptr::new(p),
+        Ptr::new(out),
+        1.5,
+        1.5,
+    );
+    engine_core::units::crt::set_x87_control_word(&mut e, OTHER_THREADS);
+    assert!(!inside);
+    assert_eq!(e.mem.u32(out), 0x5555_5555);
+}
+
+#[test]
 fn rounding_sphere_tangents() {
     // Two spheres of radius 0 (no division) whose centres differ by (0x3f83778e, 0x3fb97894): the
     // outer tangent's first direction is 0x3f50da81 rounded each step and 0x3f50da82 once.
@@ -5845,6 +5878,40 @@ fn rounding_geo_barycentric_2d() {
         .run()
         .assert_same();
     }
+}
+
+#[test]
+fn rounding_geo_barycentric_2d_tiny_products() {
+    // Worked out from the exe's instructions by hand, on the main thread: p1 (0x30000020,
+    // 0x30000040), p2 (0x30000060, 0x30000080), p3 (0, 2^-149), p4 (2^-148, 3 * 2^-149). The
+    // area is -2^-97 (0x8f000000), its inverse -2^97 (FDIVRP 006b9877). For the first weight
+    // the FMULPs at 006b9892 and 006b98aa keep -0x1.0000cp-179 and -0x1.0001p-179 in the x87's
+    // exponent range, the FSUBP at 006b98ac leaves 2^-197, and times the inverse (006b98ae) that
+    // stores -2^-100 (0x8d800000); the second weight is +2^-100 (0x0d800000) the same way, the
+    // third -0. Float arithmetic flushes those products to zero and stores -0 for all three.
+    let mut e = Engine::new_untyped_for_test();
+    let points = [
+        fixed_point2(&mut e, 0x3000_0020, 0x3000_0040),
+        fixed_point2(&mut e, 0x3000_0060, 0x3000_0080),
+        fixed_point2(&mut e, 0, 1),
+        fixed_point2(&mut e, 2, 3),
+    ];
+    let out = e.mem.alloc(0xc);
+    engine_core::units::crt::set_x87_control_word(&mut e, MAIN_THREAD);
+    let inside = geometry::barycentric_2d(
+        &mut e,
+        Ptr::new(points[0]),
+        Ptr::new(points[1]),
+        Ptr::new(points[2]),
+        Ptr::new(points[3]),
+        Ptr::new(out),
+    );
+    engine_core::units::crt::set_x87_control_word(&mut e, OTHER_THREADS);
+    assert!(inside);
+    assert_eq!(
+        [e.mem.u32(out), e.mem.u32(out + 4), e.mem.u32(out + 8)],
+        [0x8d80_0000, 0x0d80_0000, 0x8000_0000]
+    );
 }
 
 #[test]
@@ -28553,6 +28620,22 @@ fn losg_percent_seen() {
         .assert_same();
 }
 
+#[test]
+fn losg_percent_seen_main_thread() {
+    // Worked out from the exe's instructions by hand: seen 0xb4d3d49d of 0xcbed5330 (unseen
+    // 0x17197e93). The FILDs at 006e0b2a and 006e0b3a load both words exactly, the FDIVP at
+    // 006e0b3d rounds the quotient (0.88672...) to 24 bits once and the FSTP at 006e0b3f keeps
+    // it: 0x3f63007d. Rounding both words to floats before dividing gives 0x3f63007e.
+    let mut e = Engine::new_untyped_for_test();
+    let map = e.mem.alloc(0x38);
+    e.mem.set_u32(map + 0x30, 0xb4d3_d49d);
+    e.mem.set_u32(map + 0x34, 0x1719_7e93);
+    engine_core::units::crt::set_x87_control_word(&mut e, MAIN_THREAD);
+    let seen = los_grid::percent_seen(&mut e, Ptr::new(map));
+    engine_core::units::crt::set_x87_control_word(&mut e, OTHER_THREADS);
+    assert_eq!(seen.to_bits(), 0x3f63_007d);
+}
+
 /// The location tests' map: the location's info's first word is the key 0x42, whose grid is set.
 fn losg_location_setup(e: &mut Engine, case: &Case) -> Vec<u32> {
     los22_stubs(e);
@@ -49490,6 +49573,71 @@ fn b28_rotate_back() {
             .run()
             .assert_same();
     }
+}
+
+/// `006a0520`/`006a0580` on `this` and `other` under the control word `word`: `this` after it.
+fn rotation_by_hand(
+    rotation: fn(&mut Engine, Ptr, Ptr) -> Ptr,
+    word: u16,
+    this: [u32; 2],
+    other: [u32; 2],
+) -> [u32; 2] {
+    let mut e = Engine::new_untyped_for_test();
+    let (at, by) = (e.mem.alloc(8), e.mem.alloc(8));
+    for (i, (t, o)) in (0u32..).zip(this.into_iter().zip(other)) {
+        e.mem.set_u32(at + 4 * i, t);
+        e.mem.set_u32(by + 4 * i, o);
+    }
+    engine_core::units::crt::set_x87_control_word(&mut e, word);
+    rotation(&mut e, Ptr::new(at), Ptr::new(by));
+    engine_core::units::crt::set_x87_control_word(&mut e, OTHER_THREADS);
+    [e.mem.u32(at), e.mem.u32(at + 4)]
+}
+
+#[test]
+fn b28_rotate_as_the_exe() {
+    // Worked out from the exe's instructions by hand. Main thread, this (0, 2^-149) by other
+    // (2^-148, 3 * 2^-149): the FMUL at 006a0548 keeps y * oy = 3 * 2^-298 in the x87's exponent
+    // range, the FSUBP at 006a054b gives 0 - 3 * 2^-298 and the FSTP at 006a0550 stores -0 (float
+    // arithmetic underflows the product to +0 and stores +0). y * ox + x * oy stores +0.
+    assert_eq!(
+        rotation_by_hand(pov_search::rotate, MAIN_THREAD, [0, 1], [2, 3]),
+        [0x8000_0000, 0]
+    );
+    // Other threads, this (3 * 2^-149, -NaN 0xffffffff) by other (-0, NaN 0x7fffffff): where two
+    // NaNs of the same significand meet (y * oy at 006a0548, the FADDP at 006a0563) the x87 keeps
+    // the positive one, and either sum's NaN reaches the stores.
+    assert_eq!(
+        rotation_by_hand(
+            pov_search::rotate,
+            OTHER_THREADS,
+            [3, 0xffff_ffff],
+            [0x8000_0000, 0x7fff_ffff]
+        ),
+        [0x7fff_ffff, 0x7fff_ffff]
+    );
+}
+
+#[test]
+fn b28_rotate_back_as_the_exe() {
+    // Main thread, this (2^-149, 0) by other (2^-148, 3 * 2^-149): x * oy (006a05c0) is
+    // 3 * 2^-298 on the x87, the FSUBP at 006a05c3 gives 0 - 3 * 2^-298 and the FSTP at 006a05c8
+    // stores -0 (+0 in float arithmetic). x * ox + y * oy stores +0.
+    assert_eq!(
+        rotation_by_hand(pov_search::rotate_back, MAIN_THREAD, [1, 0], [2, 3]),
+        [0, 0x8000_0000]
+    );
+    // Other threads, the NaNs of `b28_rotate_as_the_exe`: the positive one wins at 006a05a8,
+    // 006a05ab and 006a05c3.
+    assert_eq!(
+        rotation_by_hand(
+            pov_search::rotate_back,
+            OTHER_THREADS,
+            [3, 0xffff_ffff],
+            [0x8000_0000, 0x7fff_ffff]
+        ),
+        [0x7fff_ffff, 0x7fff_ffff]
+    );
 }
 
 #[test]

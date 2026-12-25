@@ -1,0 +1,40 @@
+name: scratch
+on:
+  push:
+    branches: ['ci/**']
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_BUILD_JOBS: 1
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        cmd: ["cargo test --locked -p engine --test typed_shader 2>&1 | tail -80", "cargo test --locked -p host --lib 2>&1 | tail -80", "cargo test --locked -p nv-launcher 2>&1 | tail -80", "cargo test --locked -p nvinspect --test repo_hygiene 2>&1 | tail -80"]
+    steps:
+      - uses: actions/checkout@v4
+      # Compiling engine-typed takes 21.7 GB, more than the runner's memory (nv-rs's other-systems.yml).
+      - if: runner.os == 'Linux'
+        run: sudo fallocate -l 16G /mnt/swap-more && sudo chmod 600 /mnt/swap-more && sudo mkswap /mnt/swap-more && sudo swapon /mnt/swap-more
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq pkg-config libasound2-dev libudev-dev
+      - run: rustup show active-toolchain || rustup toolchain install
+      - name: job
+        env:
+          CMD: ${{ matrix.cmd }}
+        run: bash -o pipefail -c "$CMD"
+      # Whatever a job leaves in out/ (coverage.sh).
+      - uses: actions/upload-artifact@v4
+        with:
+          name: out-${{ strategy.job-index }}
+          path: out/
+          if-no-files-found: ignore

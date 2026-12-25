@@ -164,7 +164,11 @@ const DIRECTION_STEP: u32 = 0x004a_0c10;
 const CIRCLE_TEST_A: u32 = 0x006b_b8b0;
 const CIRCLE_TEST_B: u32 = 0x006b_ab00;
 const ARRAY_FIND: u32 = 0x0071_9b20;
-const COMPARE: u32 = 0x006d_4ca0;
+/// `MeshEdge`'s equality (`thiscall(a, b)`): the navmesh words at +0 and the triangle halves at +4
+/// equal.
+const EDGES_EQUAL: u32 = 0x006d_4ca0;
+/// The words' equality the exe hands `00719b20` for the duplicates (`cdecl(a, b)`: `[a] == [b]`).
+const WORDS_EQUAL: u32 = 0x009a_3830;
 const SCALED_POINT: u32 = 0x0069_e0c0;
 const POINT3_PLUS: u32 = 0x0043_9e90;
 const POINT3_MINUS: u32 = 0x0043_9ef0;
@@ -617,7 +621,7 @@ fn first_blocking_pov(
             if pov != exclude && pov != e.mem.u32(node_slot) {
                 let duplicates = e.mem.u32(pov + 0x30);
                 let found = e
-                    .call(ARRAY_FIND, &args![duplicates, node_slot, 0u32, COMPARE])
+                    .call(ARRAY_FIND, &args![duplicates, node_slot, 0u32, WORDS_EQUAL])
                     .u32();
                 if found == 0xffff_ffff {
                     if let Some(result) = test(e, pov) {
@@ -2779,7 +2783,7 @@ pub fn words_equal_forward(e: &mut Engine, first: Ptr, second: Ptr) -> bool {
 // Typed from 006a1b80
 /// `006d4ca0(first, second)` (cdecl, two words), its EAX returned.
 pub fn compare_words(e: &mut Engine, first: u32, second: u32) -> u32 {
-    e.call(COMPARE, &args![first, second]).u32()
+    e.call(EDGES_EQUAL, &args![first, second]).u32()
 }
 
 // Typed from 006a1aa0

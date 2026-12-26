@@ -313,13 +313,13 @@ fn limited_step(e: &mut Engine, this: Ptr<BSTimer>, now: u32, limit: u32) {
     let zero: f64 = e.global(ZERO);
     let enabled = e.get(this, BSTimer::cDisableCounter) == 0;
     let paced = enabled && limit != 0;
-    if paced {
-        wait_for_frame_limit(e, limit);
-    }
     if !enabled || f64::from(e.get(this, BSTimer::fClamp)) != zero {
         set_last_step_us(e, this, None);
         fn_00aa4ee0(e, this, now);
         return;
+    }
+    if paced {
+        wait_for_frame_limit(e, limit);
     }
     let now_us = e.clock_now_us();
     let time = now.wrapping_sub(e.get(this, BSTimer::iFirstTime));

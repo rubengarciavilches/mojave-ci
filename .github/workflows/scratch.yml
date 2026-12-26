@@ -1,0 +1,40 @@
+name: scratch
+on:
+  push:
+    branches: ['ci/**']
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_BUILD_JOBS: 1
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+jobs:
+  run:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        cmd: ["powershell -NoProfile -Command '$o=Get-CimInstance Win32_OperatingSystem; $c=Get-CimInstance Win32_Processor; \"{0} | {1} cores | {2:n1} GB\" -f $o.Caption,$c.NumberOfLogicalProcessors,($o.TotalVisibleMemorySize/1MB)' ; unset CARGO_BUILD_JOBS CARGO_INCREMENTAL; (while :; do powershell -NoProfile -Command \"\\$o=Get-CimInstance Win32_OperatingSystem; [int]((\\$o.TotalVisibleMemorySize-\\$o.FreePhysicalMemory)/1024)\"; sleep 8; done > /tmp/mem.txt 2>/dev/null) & M=$!; S=$SECONDS; cargo build --locked --profile play -p nv-viewer 2>&1 | tail -4; echo \"took $((SECONDS-S)) s\"; kill $M; echo \"used MB at start: $(head -1 /tmp/mem.txt) peak: $(sort -n /tmp/mem.txt | tail -1)\"; df -h . | tail -1; du -sh target; ls -la target/play/*.exe; ./target/play/nv-viewer.exe --help 2>&1 | head -60; mkdir -p /tmp/nogame; ./target/play/nv-viewer.exe 'C:\\nogame' --check 2>&1 | head; true", "powershell -NoProfile -Command '$o=Get-CimInstance Win32_OperatingSystem; $c=Get-CimInstance Win32_Processor; \"{0} | {1} cores | {2:n1} GB\" -f $o.Caption,$c.NumberOfLogicalProcessors,($o.TotalVisibleMemorySize/1MB)' ; unset CARGO_BUILD_JOBS CARGO_INCREMENTAL; rustup toolchain install; T=$(rustup show active-toolchain | cut -d' ' -f1); rustup target add i686-pc-windows-msvc; git status --porcelain | head; (while :; do powershell -NoProfile -Command \"\\$o=Get-CimInstance Win32_OperatingSystem; [int]((\\$o.TotalVisibleMemorySize-\\$o.FreePhysicalMemory)/1024)\"; sleep 8; done > /tmp/mem.txt 2>/dev/null) & M=$!; S=$SECONDS; pwsh -NoProfile -File scripts/package-playtest.ps1 -Version local.1 -TestBuild -Toolchain32 $T 2>&1 | tail -25; echo \"took $((SECONDS-S)) s\"; kill $M; echo \"used MB at start: $(head -1 /tmp/mem.txt) peak: $(sort -n /tmp/mem.txt | tail -1)\"; df -h . | tail -1; du -sh target; ls -la dist dist/*/ | head -40; cat dist/*/BUILD.txt | head -30"]
+    steps:
+      - uses: actions/checkout@v4
+      # Compiling engine-typed takes 21.7 GB, more than the runner's memory (nv-rs's other-systems.yml).
+      - if: runner.os == 'Linux'
+        run: sudo fallocate -l 16G /mnt/swap-more && sudo chmod 600 /mnt/swap-more && sudo mkswap /mnt/swap-more && sudo swapon /mnt/swap-more
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq pkg-config libasound2-dev libudev-dev
+      - run: rustup show active-toolchain || rustup toolchain install
+      - name: job
+        env:
+          CMD: ${{ matrix.cmd }}
+        run: bash -o pipefail -c "$CMD"
+      # Whatever a job leaves in out/ (coverage.sh).
+      - uses: actions/upload-artifact@v4
+        with:
+          name: out-${{ strategy.job-index }}
+          path: out/
+          if-no-files-found: ignore

@@ -22,6 +22,7 @@ pub mod crash_fixes;
 pub mod first_profile;
 pub mod fixes;
 pub mod form_types;
+mod frame_delay;
 pub mod frame_log;
 pub mod full_screen;
 pub mod game_file;

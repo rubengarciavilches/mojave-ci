@@ -13,8 +13,8 @@
 //! With `NV_STAGE_TIME` on too, each line ends with the frame's stage, step and join times
 //! (`engine::stage_time::NAMES`, each as `NAME_us` and `NAME_n`).
 
+use crate::frame_delay::Delays;
 use engine::Engine;
-use std::collections::VecDeque;
 use std::io::Write;
 use std::time::Instant;
 
@@ -57,61 +57,6 @@ fn performance_counter() -> (i64, i64) {
 fn qpc_at(at: Instant, now: Instant, (qpc, frequency): (i64, i64)) -> i64 {
     let back = now.saturating_duration_since(at).as_nanos() as i128;
     qpc - (back * i128::from(frequency) / 1_000_000_000) as i64
-}
-
-/// The input-to-present delays: each frame's poll by its Present's number, until the backend has
-/// carried that Present out.
-#[derive(Default)]
-struct Delays {
-    /// (the frame's Present number, when its controls were polled), oldest first.
-    waiting: VecDeque<(u32, Instant)>,
-    /// The delays measured since the last summary, microseconds.
-    since: Vec<u64>,
-}
-
-impl Delays {
-    /// A frame: its Present's number and its poll (if it polled); `shown` the last Present the
-    /// backend carried out by now. Answers that frame's delay when its poll is known (each frame's
-    /// once: the frames between two looks are skipped).
-    fn frame(
-        &mut self,
-        present: u32,
-        polled: Option<Instant>,
-        shown: Option<(u32, Instant)>,
-    ) -> Option<u64> {
-        if let Some(at) = polled {
-            if self.waiting.back().map_or(true, |&(p, _)| p != present) {
-                self.waiting.push_back((present, at));
-                if self.waiting.len() > 8 {
-                    self.waiting.pop_front();
-                }
-            }
-        }
-        let (shown, at) = shown?;
-        let mut delay = None;
-        while let Some(&(p, polled)) = self.waiting.front() {
-            if p > shown {
-                break;
-            }
-            self.waiting.pop_front();
-            if p == shown {
-                let us = at.saturating_duration_since(polled).as_micros() as u64;
-                self.since.push(us);
-                delay = Some(us);
-            }
-        }
-        delay
-    }
-}
-
-/// The median and the 95th percentile of `delays` (sorted here); none for no delays.
-fn percentiles(delays: &mut [u64]) -> Option<(u64, u64)> {
-    if delays.is_empty() {
-        return None;
-    }
-    delays.sort_unstable();
-    let at = |q: f64| delays[((delays.len() - 1) as f64 * q).round() as usize];
-    Some((at(0.5), at(0.95)))
 }
 
 /// The open log.
@@ -191,8 +136,7 @@ impl FrameLog {
         );
         self.frame += 1;
         if self.frame % SUMMARY_EVERY == 0 {
-            let n = self.delays.since.len();
-            if let Some((p50, p95)) = percentiles(&mut self.delays.since) {
+            if let Some((n, p50, p95)) = self.delays.summary() {
                 let _ = writeln!(
                     self.out,
                     "# input to present over the last {n} measured frames: p50 {:.3} ms, p95 {:.3} ms",
@@ -200,7 +144,6 @@ impl FrameLog {
                     p95 as f64 / 1e3
                 );
             }
-            self.delays.since.clear();
             let _ = self.out.flush();
         }
     }
@@ -231,39 +174,6 @@ fn stage_values(stages: Option<&[(f64, u64)]>) -> String {
 /// The Presents submitted so far (this frame's number) and the last one the backend carried out.
 fn presents(e: &mut Engine) -> (u32, Option<(u32, Instant)>) {
     engine_platform::d3d9real::presents(e).unwrap_or((0, None))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::time::Duration;
-
-    /// Each frame's delay runs from its poll to its own Present carried out, matched by number,
-    /// also when the backend is a frame behind; frames between two looks are skipped, and a frame
-    /// that did not poll has none.
-    #[test]
-    fn a_frame_s_delay_runs_from_its_poll_to_its_present_carried_out() {
-        let t0 = Instant::now();
-        let ms = |n: u64| t0 + Duration::from_millis(n);
-        let mut d = Delays::default();
-        // Frame 1 polls at 0 and presents; nothing carried out yet.
-        assert_eq!(d.frame(1, Some(ms(0)), None), None);
-        // Frame 2 polls at 10; Present 1 was carried out at 12.
-        assert_eq!(d.frame(2, Some(ms(10)), Some((1, ms(12)))), Some(12_000));
-        // Frame 3 polls at 20; Present 3 (and 2 before it) carried out at 26: frame 3's delay.
-        assert_eq!(d.frame(3, Some(ms(20)), Some((3, ms(26)))), Some(6_000));
-        // Frame 4 did not poll: no delay for it when its Present is carried out.
-        assert_eq!(d.frame(4, None, Some((4, ms(35)))), None);
-        assert_eq!(d.since, vec![12_000, 6_000]);
-    }
-
-    #[test]
-    fn the_percentiles_are_the_median_and_the_95th() {
-        assert_eq!(percentiles(&mut []), None);
-        let mut v: Vec<u64> = (1..=100).rev().collect();
-        assert_eq!(percentiles(&mut v), Some((51, 95)));
-        assert_eq!(percentiles(&mut [7]), Some((7, 7)));
-    }
 }
 
 #[test]

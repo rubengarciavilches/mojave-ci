@@ -23,26 +23,30 @@ case "${1-} ${2-}" in
 esac
 
 deps=${CARGO_TARGET_DIR:-target}/debug/deps
-log=$(mktemp) failed=$(mktemp)
-trap 'rm -f "$log" "$failed"' EXIT
+log=$(mktemp) || exit 1
+trap 'rm -f "$log"' EXIT
+failed=()  # in the shell, so that a full disk can't hide a failure
 
 # One `cargo test`: what it prints goes to the screen and to the log. An hour is over twice the
 # slowest ten's time, so that a test that hangs doesn't take the later ones' turn.
 run() {
   echo "::group::cargo test $*"
   timeout 60m cargo test --locked --no-fail-fast "$@" 2>&1 | tee -a "$log"
-  local status=${PIPESTATUS[0]}
+  local status=("${PIPESTATUS[@]}")
   echo "::endgroup::"
-  [ "$status" = 0 ] || echo "cargo test $* (status $status)" | tee -a "$failed"
+  [ "${status[0]}" = 0 ] || failed+=("cargo test $* (status ${status[0]})")
+  [ "${status[1]}" = 0 ] || failed+=("cargo test $*: its log couldn't be written, so the counts are incomplete")
 }
 
-# The names cargo itself knows: the other crates, or the engine's test programs.
+# The names cargo itself knows: the other crates, or the engine's test programs. A crate with a
+# `test-support` feature gets it, as in a run of the whole workspace: some tests exist only with it.
 names() {
   cargo metadata --locked --no-deps --format-version 1 | python3 -c '
 import json, sys
 packages = json.load(sys.stdin)["packages"]
 if sys.argv[1] == "crates":
-    names = [p["name"] for p in packages if p["name"] != "engine"]
+    names = [p["name"] + " --features=test-support" * ("test-support" in p["features"])
+             for p in packages if p["name"] != "engine"]
 else:
     names = [t["name"] for p in packages if p["name"] == "engine" for t in p["targets"] if "test" in t["kind"]]
 print(*sorted(names), sep="\n")' "$1"
@@ -52,7 +56,7 @@ mapfile -t list <<<"$list"
 
 if [ "$1" = crates ]; then
   for crate in "${list[@]}"; do
-    run -p "$crate"
+    run -p $crate  # unquoted: the name, then its feature if it has one
     find "$deps" -maxdepth 1 -type f -perm -u+x ! -name '*.so' -delete
   done
 else
@@ -76,11 +80,11 @@ fi
   echo
   awk '/^test result: / { passed += $4; failed += $6; ignored += $8 }
     END { printf "| Passed | Failed | Ignored |\n| ---: | ---: | ---: |\n| %d | %d | %d |\n", passed, failed, ignored }' "$log"
-  if [ -s "$failed" ]; then
+  if [ ${#failed[@]} -gt 0 ]; then
     printf '\nThese ended with an error:\n\n```text\n'
-    cat "$failed"
+    printf '%s\n' "${failed[@]}"
     grep -E '^test .* \.\.\. FAILED' "$log" | head -n 100
     printf '```\n'
   fi
 } >>"${GITHUB_STEP_SUMMARY:-/dev/stdout}"
-[ ! -s "$failed" ]
+[ ${#failed[@]} = 0 ]

@@ -76,6 +76,7 @@ jobs:
       - run: rustup toolchain install --no-self-update
       - run: cargo test --locked -p nvinspect
       - run: sh scripts/test-package-licences.sh
+      - run: bash scripts/test-test-engine.sh
       - run: sh scripts/test-check-script-extender-manifest.sh
       # The Windows package script refuses to package unless distribution/DEPENDENCY-LOCK.sha256
       # holds the hash of Cargo.lock (with LF line ends): a change of the lock file renews it.

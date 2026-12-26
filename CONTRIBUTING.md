@@ -221,6 +221,7 @@ cargo test --locked --manifest-path test-suite/Cargo.toml
 sh scripts/test-package-licences.sh
 sh scripts/test-check.sh
 sh scripts/test-check-format.sh
+bash scripts/test-test-engine.sh
 python3 -I scripts/test-site-data.py
 ```
 

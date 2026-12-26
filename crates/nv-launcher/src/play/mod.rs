@@ -1041,7 +1041,7 @@ fn plain_end(
         "Your graphics card refused the game's display settings. Try Settings on Play.exe's start screen: Display mode Window, a lower resolution, anti-aliasing off."
     } else if has("the game's window") && has("not provided") {
         "The game asked Windows for something MCI doesn't provide yet."
-    } else if let Some(MissingMaster { plugin, master }) = missing {
+    } else if let Some(MissingMaster { plugin, master }) = missing.filter(|_| false) {
         // The original stops here too, so there is nothing to report.
         return format!(
             "The game stopped (status {status}).\n\n{plugin} needs {master}, which isn't installed. Install {master}, or switch {plugin} off.\n\nLast line of the log:\n{last}"

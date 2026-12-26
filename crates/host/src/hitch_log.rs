@@ -1962,6 +1962,41 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_first_hitch_after_warmup_and_the_line_after_a_full_burst() {
+        let mut detector = Detector::default();
+        warm(&mut detector, 5.0, 15);
+        assert_eq!(detector.frame(16.0), Normal);
+        assert_eq!(detector.frame(16.0), Hitch(5.0));
+
+        let mut cap = Cap::default();
+        for _ in 0..20 {
+            assert_eq!(cap.admit(1.0, 10.0), Some((0, 0.0)));
+        }
+        assert_eq!(cap.admit(2.0, 12.5), None);
+        assert_eq!(cap.admit(3.0, 10.0), None);
+        let (left_out, longest_left_out) = cap.admit(4.0, 16.0).unwrap();
+        assert_eq!(cap.left_out_in_all, 2);
+        let f = Frame {
+            ms: 16.0,
+            typical: detector.typical(),
+            frame: 100,
+            secs: 4.0,
+            menu: true,
+            place: "no player yet".into(),
+            stages: None,
+            left_out,
+            longest_left_out,
+            ..frame()
+        };
+        assert_eq!(
+            f.line(),
+            "hitch: 16.0 ms big (typical 5.0) frame 100 at 4.0 s in a menu, no player yet; \
+             likely cause: no one-off work counted (2 hitches before this one not written: \
+             too many in 10 s; the longest 12.5 ms)"
+        );
+    }
+
     /// The menu/play split and the loads, as `HitchLog::record` drives them.
     #[test]
     fn play_menus_and_loads_are_judged_apart() {

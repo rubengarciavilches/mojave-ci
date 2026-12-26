@@ -127,6 +127,13 @@ $(printf '%s' "$registry" | sed 's,[/&],\\&,g')\\
 checksum = \"ff\"/;}"
 refused "the published wgpu-hal in place of the vendored one" "wgpu-hal 30.0.1, and the root Cargo.lock has not the same one"
 if [ "$folder" = test-suite ]; then
+    entry zerocopy 0.8.0 aa >>"$root/Cargo.lock"
+    entry zerocopy 0.8.0 aa >>"$own/Cargo.lock"
+    printf '\n[[patch.unused]]\nname = "wgpu-hal"\nversion = "30.0.1"\n' >>"$own/Cargo.lock"
+    run
+    result "the last package before an unused patch matches" [ "$status" = 0 ]
+    change "$own/Cargo.lock" 's/^version = "0.8.0"/version = "0.8.1"/'
+    refused "drift before an unused patch" "zerocopy 0.8.1, and the root Cargo.lock has not the same one"
     entry iced-x86 1.22.0 dd >>"$own/Cargo.lock"
     refused "script extender exceptions stay local" "iced-x86 1.22.0, which is not in the root Cargo.lock"
 fi

@@ -45,7 +45,8 @@ def read(root, name):
 def packages(root, name):
     """The packages of a Cargo.lock: {name: {(version, source, checksum)}}."""
     found = {}
-    for block in re.split(r"(?m)^\[\[package\]\]$", read(root, name))[1:]:
+    packages_text = re.split(r"(?m)^\[\[patch", read(root, name), maxsplit=1)[0]
+    for block in re.split(r"(?m)^\[\[package\]\]$", packages_text)[1:]:
         values = dict(re.findall(r'(?m)^(name|version|source|checksum) = "([^"]*)"$', block))
         if "name" not in values or "version" not in values:
             sys.exit(f"check-script-extender-manifest: {name}: a package without name or version")

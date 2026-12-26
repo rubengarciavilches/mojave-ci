@@ -1,4 +1,4 @@
-//! `cargo run --release -p d3d9-stream --example record_compare -- [--ends-deferred | --digests | --counts] A.d3d9s B.d3d9s`
+//! From test-suite: `cargo run --release --bin record_compare -- [OPTIONS] A.d3d9s B.d3d9s`
 //! (or `--items CHECK.d3d9s`: a check run's recording as its old form and as its items, draw by draw; or
 //! `--save-digests REC.d3d9s OUT.dig`: a recording's per-draw digests saved, which `--digests` then takes for A or B
 //! in place of the recording, so one stepped recording at a time is on disk):

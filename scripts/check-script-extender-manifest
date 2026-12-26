@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """Check that script-extender/ is built from the same packages and settings as the game program.
 
-Usage: scripts/check-script-extender-manifest [FOLDER]     (FOLDER: the checkout; default: this one)
+Usage: scripts/check-script-extender-manifest [--test-suite] [FOLDER]
+
+FOLDER defaults to this checkout. With --test-suite check test-suite/ instead,
+with no exceptions for extra dependencies.
 
 script-extender/ (the Linux package's app/nv-viewer-se) is a Cargo workspace of its own, with a
 Cargo.lock and build profiles of its own, and is built from the engine's crates. Refused, each
 with a line that says what differs:
 - a package of script-extender/Cargo.lock that the root Cargo.lock has too, in another version,
   from another source or with another checksum;
-- a package in it from crates.io or Git that is neither in the root lock nor in ALLOWED;
+- a package in it from crates.io or Git that is neither in the root lock nor in the allowed list;
 - a [profile.release...] or [profile.play...] section of the root Cargo.toml (play-fast and
   play-opt too), or its [patch.crates-io], that is missing or different in
   script-extender/Cargo.toml. A path in the patch starts with ../ there.
@@ -26,8 +29,6 @@ if not sys.flags.isolated and not getattr(sys.flags, "safe_path", False):
 import os
 import re
 
-ALLOWED = ("iced-x86", "lazy_static")
-OWN = "script-extender/"
 COMPARED = re.compile(r"profile\.(?:release|play)(?:[.-].*)?|patch\.crates-io(?:\..*)?")
 # A piece of a line: a quoted string, a comment, or one other character.
 PIECE = re.compile(r'"(?:[^"\\]|\\.)*"|\'[^\']*\'|#.*|.')
@@ -77,8 +78,9 @@ def sections(root, name):
     return found
 
 
-def problems(root):
-    ours, theirs = packages(root, OWN + "Cargo.lock"), packages(root, "Cargo.lock")
+def problems(root, folder, allowed):
+    own = folder + "/"
+    ours, theirs = packages(root, own + "Cargo.lock"), packages(root, "Cargo.lock")
     for name in sorted(ours):
         for entry in sorted(ours[name]):
             version, source, _ = entry
@@ -86,17 +88,17 @@ def problems(root):
                 if entry not in theirs[name]:
                     have = ", ".join(sorted(version for version, _, _ in theirs[name]))
                     yield (
-                        f"{OWN}Cargo.lock has {name} {version}, and the root Cargo.lock has not the "
+                        f"{own}Cargo.lock has {name} {version}, and the root Cargo.lock has not the "
                         f"same one (version, source and checksum); there: {have}"
                     )
-            elif source and name not in ALLOWED:
-                yield (
-                    f"{OWN}Cargo.lock has {name} {version}, which is not in the root Cargo.lock and "
-                    f"not one of the packages allowed here ({', '.join(ALLOWED)})"
-                )
-    ours, theirs = sections(root, OWN + "Cargo.toml"), sections(root, "Cargo.toml")
+            elif source and name not in allowed:
+                reason = f"{own}Cargo.lock has {name} {version}, which is not in the root Cargo.lock"
+                if allowed:
+                    reason += f" and not one of the packages allowed here ({', '.join(allowed)})"
+                yield reason
+    ours, theirs = sections(root, own + "Cargo.toml"), sections(root, "Cargo.toml")
     # Written another way, a setting would not be compared, in either manifest.
-    for name, manifest in (("Cargo.toml", theirs), (OWN + "Cargo.toml", ours)):
+    for name, manifest in (("Cargo.toml", theirs), (own + "Cargo.toml", ours)):
         for section in ("", "profile", "patch"):
             for key in manifest.get(section, {}):
                 bare = key.replace('"', "").replace("'", "")
@@ -106,13 +108,13 @@ def problems(root):
     for kind in ("profile.release", "profile.play", "patch.crates-io"):
         if not any(section.startswith(kind) for section in compared):
             yield f"Cargo.toml has no [{kind}] section to compare"
-    # A build setting or a patch that only the script extender's manifest has would build the
+    # A build setting or a patch that only the other manifest has would build the
     # engine another way than the game program's.
     for section in ours:
         if section not in theirs and (
             COMPARED.fullmatch(section) or section.split(".")[0] in ("patch", "replace")
         ):
-            yield f"{OWN}Cargo.toml has [{section}], and the root Cargo.toml has not"
+            yield f"{own}Cargo.toml has [{section}], and the root Cargo.toml has not"
     for section in compared:
         want = theirs[section]
         if section.startswith("patch."):
@@ -121,20 +123,26 @@ def problems(root):
                 for key, value in want.items()
             }
         if section not in ours:
-            yield f"{OWN}Cargo.toml has no [{section}], and the root Cargo.toml has"
+            yield f"{own}Cargo.toml has no [{section}], and the root Cargo.toml has"
         elif ours[section] != want:
             differ = sorted(
                 key for key in want.keys() | ours[section].keys()
                 if want.get(key) != ours[section].get(key)
             )
-            yield f"{OWN}Cargo.toml: [{section}] differs from the root Cargo.toml's in {', '.join(differ)}"
+            yield f"{own}Cargo.toml: [{section}] differs from the root Cargo.toml's in {', '.join(differ)}"
 
 
 def main():
-    if len(sys.argv) > 2 or sys.argv[1:2] in (["-h"], ["--help"]):
+    args = sys.argv[1:]
+    suite = args[:1] == ["--test-suite"]
+    if suite:
+        args = args[1:]
+    if len(args) > 1 or args in (["-h"], ["--help"]):
         sys.exit(__doc__)
     here = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
-    found = list(problems(sys.argv[1] if len(sys.argv) == 2 else here))
+    folder = "test-suite" if suite else "script-extender"
+    allowed = () if suite else ("iced-x86", "lazy_static")
+    found = list(problems(args[0] if args else here, folder, allowed))
     for problem in found:
         print(f"check-script-extender-manifest: {problem}", file=sys.stderr)
     sys.exit(bool(found))

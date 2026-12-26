@@ -28,6 +28,7 @@ pub mod full_screen;
 pub mod game_file;
 pub mod game_ini;
 pub mod half_loaded_move;
+mod hitch_detection;
 pub mod hitch_log;
 pub mod launcher;
 pub mod mod_files;

@@ -4,6 +4,10 @@
 set -eu
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 verify=${1:-"$here/../../.claude/skills/verify-mci/mci-verify"}
+if [ ! -x "$verify" ]; then
+    echo "The mci-verify helper is missing or not executable. Pass its path from the local verify-mci skill." >&2
+    exit 1
+fi
 unset MCI_COMMANDS
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

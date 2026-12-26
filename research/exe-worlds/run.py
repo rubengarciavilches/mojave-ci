@@ -67,6 +67,15 @@ ANSWERS = range(0x06300000, 0x06400000)
 LOOPS = 32
 CALLS = 4000
 
+# Pages the engine makes when it starts (`Engine::new`): the translation finds zeros there and these
+# words, unless the world sets a word of the page, which fills it like any other. 012705bc is the C
+# runtime's heap: without one the original's malloc ends the program, while the engine has its own.
+ENGINE_PAGES = {
+    0x011C2000: {0x011C2B60: 0x2694},
+    0x0126F000: {},
+    0x01270000: {0x012705BC: 1},
+}
+
 # The emulator's own places, where no world has anything.
 TLS = range(0x6C000000, 0x6C002000)
 GDT = 0x6D000000
@@ -88,8 +97,6 @@ THEIR_HEAP = range(0x20000000, 0x20200000)
 # HeapFree, GetModuleHandleW, LeaveCriticalSection, EnterCriticalSection.
 HEAP_ALLOC = 0xFDF1A0
 QUIET = {HEAP_ALLOC: 3, 0xFDF1A4: 3, 0xFDF198: 1, 0xFDF100: 1, 0xFDF05C: 1}
-# The words Engine::new sets.
-ENGINE_WORDS = {0x1270A6C: (4, 0), 0x126FDF4: (4, 0), 0x11C2B60: (4, 0x2694)}
 TLS_INDEX = 0x126FD98
 # __ftol, which takes st0, and others that take or answer in st0: the words of a call say nothing.
 FTOL = 0xEC62C0
@@ -602,7 +609,12 @@ class Emulator:
     def page(self, page):
         """What a page of the world holds before the run."""
         real = PROGRAM.constants_page(page) if self.real_constants else None
-        held = bytearray(real or made_up_page(self.world.seed, page))
+        if page in ENGINE_PAGES and not any(at & ~0xFFF == page for at in self.world.words):
+            held = bytearray(PAGE)
+            for at, value in ENGINE_PAGES[page].items():
+                held[at - page : at - page + 4] = struct.pack("<I", value)
+        else:
+            held = bytearray(real or made_up_page(self.world.seed, page))
         imports = PROGRAM.imports  # each is its own address, as the translation calls it
         for at in range(max(page, imports.start), min(page + PAGE, imports.stop), 4):
             held[at - page : at - page + 4] = struct.pack("<I", at)
@@ -683,7 +695,7 @@ class Emulator:
 
     def _set_words(self, world):
         """The words the world sets: in memory, or in the made-up callees' answers."""
-        self.words, self.answers = dict(ENGINE_WORDS), {}
+        self.words, self.answers = {}, {}
         for at, (size, value) in world.words.items():
             if at not in ANSWERS:
                 self.words[at] = (size, value)

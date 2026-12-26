@@ -25,7 +25,7 @@ the hand-written version, in every world that could be judged.
   about how they work together. Small shared helpers run as themselves.
 - **The inputs are made up and few.** Some functions only end in one world. A branch that the
   search never reaches in the translation is not compared.
-- **`differs` is a place to read, most often no bug.** Of 43,706 functions run so far, 1,096
+- **`differs` is a place to read, most often no bug.** Of 43,706 functions run so far, 934
   came out this way, and the only bug found among them is #71. What the ones we read or sorted were:
   - made-up pointers that overlap, point low in memory or into the code;
   - a word the original reads twice, or two getters it asks in the other order;

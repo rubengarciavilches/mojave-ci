@@ -7,6 +7,28 @@ trap 'rm -rf "$t"' EXIT
 fail() { echo "FAIL: $1"; cat "$t/out"; exit 1; }
 has() { grep -qF -- "$1" "$t/out" || fail "missing: $1"; }
 
+# With no times.tsv, the summary takes frame, us and screen from the frame log.
+# Extra stage columns follow the base columns. A hitch gives the place from its frame on.
+mkdir "$t/fallback"
+printf 'hitch: 120 ms frame 1 at 0.1 s, interior House; stages; likely cause: loading\n' > "$t/fallback/game.log"
+python3 - "$t/fallback/frames.tsv" <<'PY'
+import sys
+with open(sys.argv[1], "w") as f:
+    f.write("frame\tus\tm_fdelta\thk_count\thk_time\tpx\tpy\tpz\tscreen\tqpc\tpoll_qpc\tpresent\t"
+            "shown\tshown_qpc\tinput_to_present_us\tstage\n")
+    for n in range(31):
+        f.write(f"{n}\t{n * 40000}\t0\t0\t0\t0\t0\t0\tplay\t0\t0\t0\t0\t0\t0\t0\n")
+PY
+python3 -I "$here/session-summary.py" "$t/fallback" > "$t/out"
+has "in rooms: 0:01 min, typical frame 40 ms (25 fps)"
+has "Where: interior House 0:01 min"
+has "Likely causes: 1x loading"
+# Change the screen field in one row. The 30-frame sample must no longer qualify.
+sed '3s/play/menu/' "$t/fallback/frames.tsv" > "$t/changed"
+mv "$t/changed" "$t/fallback/frames.tsv"
+python3 -I "$here/session-summary.py" "$t/fallback" > "$t/out"
+if grep -qF 'typical frame 40 ms' "$t/out"; then fail "changed screen counted as play"; fi
+
 # A session of 100 frames in a room and 100 outdoors. Recording 1 ended, recording 2 was cut off by
 # a crash.
 s=$t/session
@@ -119,6 +141,15 @@ echo save > "$d/state/after/Saves/replayend.fos"
 if python3 -I "$here/session-replay.py" compare "$s/recordings/01" > "$t/out"; then fail "another way passed"; fi
 # A replay can run past the recording to save. Missing or repeated frames never prove equality.
 r=$s/recordings/01
+# The reader skips the header and names differences by position. Change each field alone.
+column=1
+for label in clock "game calls" "clock calls" "pictures drawn" screen cell x y z heading; do
+  column=$((column + 1))
+  awk -F '\t' -v OFS='\t' -v c="$column" 'NR == 2 { $c = "changed" } { print }' \
+    "$r/track.tsv" > "$d/track.tsv"
+  if python3 -I "$here/session-replay.py" compare "$r" > "$t/out"; then fail "$label passed"; fi
+  has "equal up to frame 0 of 90, then different ($label)"
+done
 for change in empty header gap duplicate truncated; do
   case $change in
     empty) : > "$d/track.tsv" ;;

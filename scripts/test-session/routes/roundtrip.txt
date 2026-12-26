@@ -1,0 +1,16 @@
+start
+shot:menu
+wait:50
+console:load livetest-doc
+wait:600
+shot:loaded-console-open
+wait:300
+type:save livetest-rt
+wait:300
+shot:saved-console-open
+NV_REPEATABLE=1964
+NV_MOVE_KEYS=60:01:3,120:01:3,180:01:3,240:01:3,300:01:3,400:29:3,440:26:3,448:18:3,456:1e:3,464:20:3,472:39:3,480:26:3,488:17:3,496:2f:3,504:12:3,512:14:3,520:12:3,528:1f:3,536:14:3,544:0c:3,552:20:3,560:18:3,568:2e:3,576:1c:3,1476:1f:3,1484:1e:3,1492:2f:3,1500:12:3,1508:39:3,1516:26:3,1524:17:3,1532:2f:3,1540:12:3,1548:14:3,1556:12:3,1564:1f:3,1572:14:3,1580:0c:3,1588:13:3,1596:14:3,1604:1c:3
+NV_SHOT_LIST=350,1176,1904
+picture menu: frame 350
+picture loaded-console-open: frame 1176
+picture saved-console-open: frame 1904

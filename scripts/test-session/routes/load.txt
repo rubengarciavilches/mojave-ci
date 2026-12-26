@@ -1,0 +1,13 @@
+start
+shot:menu
+wait:50
+console:load livetest-doc
+wait:30
+key:console
+wait:600
+shot:loaded
+NV_REPEATABLE=1266
+NV_MOVE_KEYS=60:01:3,120:01:3,180:01:3,240:01:3,300:01:3,400:29:3,440:26:3,448:18:3,456:1e:3,464:20:3,472:39:3,480:26:3,488:17:3,496:2f:3,504:12:3,512:14:3,520:12:3,528:1f:3,536:14:3,544:0c:3,552:20:3,560:18:3,568:2e:3,576:1c:3,606:29:3
+NV_SHOT_LIST=350,1206
+picture menu: frame 350
+picture loaded: frame 1206

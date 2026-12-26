@@ -1,0 +1,6 @@
+start
+shot:menu
+NV_REPEATABLE=410
+NV_MOVE_KEYS=60:01:3,120:01:3,180:01:3,240:01:3,300:01:3
+NV_SHOT_LIST=350
+picture menu: frame 350

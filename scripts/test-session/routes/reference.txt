@@ -1,0 +1,31 @@
+start
+shot:menu
+wait:50
+console:load livetest-doc
+wait:30
+key:console
+wait:600
+shot:house-10s
+wait:300
+shot:house-15s
+wait:100
+console:coc goodsprings
+wait:1800
+shot:street-30s
+wait:300
+shot:street-35s
+wait:100
+console:save livetest-ref
+wait:30
+key:console
+wait:120
+shot:after-save
+NV_REPEATABLE=4352
+NV_MOVE_KEYS=60:01:3,120:01:3,180:01:3,240:01:3,300:01:3,400:29:3,440:26:3,448:18:3,456:1e:3,464:20:3,472:39:3,480:26:3,488:17:3,496:2f:3,504:12:3,512:14:3,520:12:3,528:1f:3,536:14:3,544:0c:3,552:20:3,560:18:3,568:2e:3,576:1c:3,606:29:3,1606:29:3,1646:2e:3,1654:18:3,1662:2e:3,1670:39:3,1678:22:3,1686:18:3,1694:18:3,1702:20:3,1710:1f:3,1718:19:3,1726:13:3,1734:17:3,1742:31:3,1750:22:3,1758:1f:3,1766:1c:3,3966:29:3,4006:1f:3,4014:1e:3,4022:2f:3,4030:12:3,4038:39:3,4046:26:3,4054:17:3,4062:2f:3,4070:12:3,4078:14:3,4086:12:3,4094:1f:3,4102:14:3,4110:0c:3,4118:13:3,4126:12:3,4134:21:3,4142:1c:3,4172:29:3
+NV_SHOT_LIST=350,1206,1506,3566,3866,4292
+picture menu: frame 350
+picture house-10s: frame 1206
+picture house-15s: frame 1506
+picture street-30s: frame 3566
+picture street-35s: frame 3866
+picture after-save: frame 4292

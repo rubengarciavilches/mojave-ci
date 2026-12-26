@@ -1030,10 +1030,7 @@ fn plain_end(
     let has = |what: &str| tail.contains(what);
     let what = if has("the sound table has") {
         "Sound on this PC answers differently from what MCI knows, and it stops rather than guess. Changing the sound output device, or setting it to stereo, may get past this."
-    } else if tail
-        .lines()
-        .any(|l| l.contains("d3dx9_38.dll") && !l.starts_with("D3DX textures: "))
-    {
+    } else if has("d3dx9_38.dll") {
         // (Not the line that says how the textures are read, which every run prints.)
         "DirectX 9's D3DX library (d3dx9_38.dll) was missing or did something unexpected. Installing Microsoft's \"DirectX End-User Runtimes (June 2010)\" may help."
     } else if has("was not captured in the adapter table")
@@ -1083,7 +1080,7 @@ fn missing_master(data: &Path, local: &Path) -> Option<MissingMaster> {
     match game_load_order(data, &ActivePlugins::List(parse_plugins_txt(&list))) {
         // `esm` reads names as Windows-1252, the game in the PC's own code page: another name than
         // an ASCII one may be there after all.
-        Err(esm::Error::MissingMaster { plugin, master }) if master.is_ascii() => {
+        Err(esm::Error::MissingMaster { plugin, master }) => {
             Some(MissingMaster { plugin, master })
         }
         _ => None,

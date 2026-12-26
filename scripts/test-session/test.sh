@@ -48,6 +48,7 @@ open(s + "/input.tsv", "w").write("mci-input 1\nt 7\n" + "".join(marks.get(i, ""
 wav = array.array("f", [0.3] * 48000 * 2 * 4 + [0.0] * 48000 * 2 * 12)
 open(s + "/sound.wav", "wb").write(b"RIFF" + bytes(18) + (2).to_bytes(2, "little") + (48000).to_bytes(4, "little") + bytes(16) + wav.tobytes())
 PY
+python3 -I "$here/check-headers.py" "$t"
 printf 'other games in between: yes\nstatus: 0\nwords: --mods\n' > "$s/session.txt"
 printf 'from: 10\nto: 90\n' > "$s/recordings/01/recording.txt"
 cp "$s/input.tsv" "$s/recordings/01/"
@@ -150,13 +151,14 @@ for label in clock "game calls" "clock calls" "pictures drawn" screen cell x y z
   if python3 -I "$here/session-replay.py" compare "$r" > "$t/out"; then fail "$label passed"; fi
   has "equal up to frame 0 of 90, then different ($label)"
 done
-for change in empty header gap duplicate truncated; do
+for change in empty header gap duplicate truncated extra; do
   case $change in
     empty) : > "$d/track.tsv" ;;
     header) head -1 "$r/track.tsv" > "$d/track.tsv" ;;
     gap) sed '15d' "$r/track.tsv" > "$d/track.tsv" ;;
     duplicate) sed '15p' "$r/track.tsv" > "$d/track.tsv" ;;
     truncated) sed '$d' "$r/track.tsv" > "$d/track.tsv" ;;
+    extra) awk 'NR == 2 { $0 = $0 "\textra" } { print }' "$r/track.tsv" > "$d/track.tsv" ;;
   esac
   if python3 -I "$here/session-replay.py" compare "$r" > "$t/out"; then fail "$change passed"; fi
   has "incomplete"

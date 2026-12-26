@@ -6,7 +6,7 @@
 //! non-square sizes, transparent DXT1 pixels, A8R8G8B8 and A4R4G4B4 chains (integer and float box
 //! paths), R8G8B8 converted to X8R8G8B8 with ordered dither, a DXT1 cube map, and files D3DX
 //! refuses. [`formats`] adds the formats translated for mods' textures, in answers of their own;
-//! [`tga`] and [`abgr`] mods' TGA files and A8B8G8R8 ones.
+//! [`tga`], [`abgr`] and [`xbgr`] mods' TGA files, A8B8G8R8 and X8B8G8R8 ones.
 
 /// A file: its name, whether it goes to the cube call, and its bytes.
 pub struct File {
@@ -577,24 +577,35 @@ pub fn header_files() -> Vec<File> {
 /// the working colour), some levels stored, a side that is not a power of two (resampled), a cube
 /// map.
 pub fn abgr() -> Vec<File> {
-    let mut rng = Rng(0x5eed_d3d8_abc8_0020);
     let pf = (0x41, 0, 32, [0xff, 0xff00, 0xff_0000, 0xff00_0000]);
+    red_first("abgr", 0x5eed_d3d8_abc8_0020, pf)
+}
+
+/// X8B8G8R8 files of the same shapes (`data/xbgr_32bit.tsv` and `xbgr_32bit_double.tsv`), the unused
+/// byte noise.
+pub fn xbgr() -> Vec<File> {
+    let pf = (0x40, 0, 32, [0xff, 0xff00, 0xff_0000, 0]);
+    red_first("xbgr", 0x5eed_d3d8_abc8_0021, pf)
+}
+
+fn red_first(prefix: &str, seed: u64, pf: DdsPixelFormat) -> Vec<File> {
+    let mut rng = Rng(seed);
     let mut v = Vec::new();
     let mut add = |name: &str, cube: bool, data: Vec<u8>| {
         v.push(File {
-            name: name.into(),
+            name: format!("{prefix}-{name}"),
             cube,
             data,
         })
     };
-    add("abgr-16-full", false, plain(&mut rng, pf, 16, 16, 5));
-    add("abgr-32-one", false, plain(&mut rng, pf, 32, 32, 1));
-    add("abgr-64x4-one", false, plain(&mut rng, pf, 64, 4, 1));
-    add("abgr-256x2-one", false, plain(&mut rng, pf, 256, 2, 1));
-    add("abgr-1x32-one", false, plain(&mut rng, pf, 1, 32, 1));
-    add("abgr-8x32-three", false, plain(&mut rng, pf, 8, 32, 3));
-    add("abgr-24x40-one", false, plain(&mut rng, pf, 24, 40, 1));
-    add("abgr-cube-8-one", true, plain_cube(&mut rng, pf, 8, 1));
+    add("16-full", false, plain(&mut rng, pf, 16, 16, 5));
+    add("32-one", false, plain(&mut rng, pf, 32, 32, 1));
+    add("64x4-one", false, plain(&mut rng, pf, 64, 4, 1));
+    add("256x2-one", false, plain(&mut rng, pf, 256, 2, 1));
+    add("1x32-one", false, plain(&mut rng, pf, 1, 32, 1));
+    add("8x32-three", false, plain(&mut rng, pf, 8, 32, 3));
+    add("24x40-one", false, plain(&mut rng, pf, 24, 40, 1));
+    add("cube-8-one", true, plain_cube(&mut rng, pf, 8, 1));
     v
 }
 

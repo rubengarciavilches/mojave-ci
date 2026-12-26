@@ -240,7 +240,8 @@ fn tga(data: &str, precision: d3dx_tex::Precision) {
 /// for levels one pixel wide, its path through the working colour): ours are the same textures.
 #[test]
 fn a8b8g8r8_textures_are_the_32_bit_dlls() {
-    abgr(
+    red_first(
+        "abgr",
         include_str!("../data/abgr_32bit.tsv"),
         d3dx_tex::Precision::Single,
     );
@@ -249,18 +250,43 @@ fn a8b8g8r8_textures_are_the_32_bit_dlls() {
 /// `data/abgr_32bit_double.tsv`: the same at 53-bit precision, on a new thread.
 #[test]
 fn a8b8g8r8_textures_are_the_32_bit_dlls_at_double_precision() {
-    abgr(
+    red_first(
+        "abgr",
         include_str!("../data/abgr_32bit_double.tsv"),
         d3dx_tex::Precision::Double,
     );
 }
 
-fn abgr(data: &str, precision: d3dx_tex::Precision) {
-    let files = d3dx_tex::synthetic::abgr();
+/// `data/xbgr_32bit.tsv`: the same for X8B8G8R8 files (`d3dx_tex::synthetic::xbgr`), on the reference
+/// device and on one that takes X8B8G8R8.
+#[test]
+fn x8b8g8r8_textures_are_the_32_bit_dlls() {
+    red_first(
+        "xbgr",
+        include_str!("../data/xbgr_32bit.tsv"),
+        d3dx_tex::Precision::Single,
+    );
+}
+
+/// `data/xbgr_32bit_double.tsv`: the same at 53-bit precision, on a new thread.
+#[test]
+fn x8b8g8r8_textures_are_the_32_bit_dlls_at_double_precision() {
+    red_first(
+        "xbgr",
+        include_str!("../data/xbgr_32bit_double.tsv"),
+        d3dx_tex::Precision::Double,
+    );
+}
+
+fn red_first(name: &str, data: &str, precision: d3dx_tex::Precision) {
+    let (files, format) = match name {
+        "abgr" => (d3dx_tex::synthetic::abgr(), d3dx_tex::format::A8B8G8R8),
+        _ => (d3dx_tex::synthetic::xbgr(), d3dx_tex::format::X8B8G8R8),
+    };
     let reference = d3dx_tex::Caps::default();
     let mut takes = reference.clone();
-    takes.texture_formats.push(d3dx_tex::format::A8B8G8R8);
-    takes.cube_formats.push(d3dx_tex::format::A8B8G8R8);
+    takes.texture_formats.push(format);
+    takes.cube_formats.push(format);
     let lines: Vec<&str> = data.lines().filter(|l| !l.starts_with('#')).collect();
     assert_eq!(lines.len(), 2 * files.len());
     for (n, line) in lines.iter().enumerate() {
@@ -268,7 +294,7 @@ fn abgr(data: &str, precision: d3dx_tex::Precision) {
         let (device, caps) = if n < files.len() {
             ("reference", &reference)
         } else {
-            ("abgr", &takes)
+            (name, &takes)
         };
         let file = &files[n % files.len()];
         assert_eq!((f[0], f[1]), (device, file.name.as_str()));

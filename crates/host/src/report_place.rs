@@ -479,21 +479,18 @@ mod tests {
 
     #[test]
     fn an_exterior_place_names_the_worldspace_the_grid_and_how_to_stand_there() {
-        let t = text(&quarry());
-        let lines: Vec<&str> = t.lines().collect();
-        assert_eq!(lines[0], "worldspace: WastelandNV (0x000da726)");
-        assert_eq!(lines[1], "cell: 0x000de4c2 at grid (-10, 4)");
-        assert_eq!(lines[2], "position: -39000 18200 5800");
-        assert_eq!(lines[3], "view: pitch 15.0 heading 90.0 (degrees)");
-        assert_eq!(lines[4], "game hour: 17.50");
-        assert_eq!(lines[5], "weather: WeatherClear (0x0000015e)");
-        assert_eq!(lines[6], "lighting: NV_AO=1");
         assert_eq!(
-            lines[7],
-            "console: cow WastelandNV -10 4; player.setpos x -39000; player.setpos y 18200; \
-             player.setpos z 5800; player.setangle x 15.0; player.setangle z 90.0; set gamehour to 17.50"
+            text(&quarry()),
+            "worldspace: WastelandNV (0x000da726)\n\
+             cell: 0x000de4c2 at grid (-10, 4)\n\
+             position: -39000 18200 5800\n\
+             view: pitch 15.0 heading 90.0 (degrees)\n\
+             game hour: 17.50\n\
+             weather: WeatherClear (0x0000015e)\n\
+             lighting: NV_AO=1\n\
+             console: cow WastelandNV -10 4; player.setpos x -39000; player.setpos y 18200; \
+             player.setpos z 5800; player.setangle x 15.0; player.setangle z 90.0; set gamehour to 17.50\n"
         );
-        assert_eq!(lines.len(), 8);
     }
 
     #[test]
@@ -505,10 +502,18 @@ mod tests {
             editor_id: "GSDocMitchellHouse".into(),
             form_id: 0x0010_4c1c,
         });
-        let t = text(&p);
-        assert!(t.starts_with("interior cell: GSDocMitchellHouse (0x00104c1c)\n"));
-        assert!(t.contains("console: coc GSDocMitchellHouse; player.setpos x -39000"));
-        assert!(!t.contains("worldspace"));
+        p.weather = None;
+        assert_eq!(
+            text(&p),
+            "interior cell: GSDocMitchellHouse (0x00104c1c)\n\
+             position: -39000 18200 5800\n\
+             view: pitch 15.0 heading 90.0 (degrees)\n\
+             game hour: 17.50\n\
+             weather: none\n\
+             lighting: NV_AO=1\n\
+             console: coc GSDocMitchellHouse; player.setpos x -39000; player.setpos y 18200; \
+             player.setpos z 5800; player.setangle x 15.0; player.setangle z 90.0; set gamehour to 17.50\n"
+        );
     }
 
     #[test]

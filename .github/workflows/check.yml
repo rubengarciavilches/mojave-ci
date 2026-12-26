@@ -37,8 +37,8 @@ jobs:
       - run: rustup toolchain install --no-self-update
       - run: scripts/check-script-extender-manifest --test-suite
       - run: sh scripts/test-check-script-extender-manifest.sh --test-suite
-      - run: cargo test --locked --manifest-path research/nv-trace/Cargo.toml -p nv-trace-core --test port_header
-      - run: cargo build --locked --manifest-path test-suite/Cargo.toml
+      - run: cargo test --locked --manifest-path research/nv-trace/Cargo.toml -p nv-trace-core
+      - run: cargo fmt --manifest-path test-suite/Cargo.toml -- --check
       - run: cargo test --locked --manifest-path test-suite/Cargo.toml
 
   # The repository's own rules, whatever a push changes: no game files, notices and markers, and

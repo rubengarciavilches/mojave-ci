@@ -207,12 +207,17 @@ alone writes saves to disk but doesn’t change where the game looks for them.
 
 ## Checks
 
+The [test suite](test-suite/README.md) has its own workspace. Run its
+formatting check and tests from the repository root with the other checks.
+
 ```sh
 scripts/check
 scripts/check-format   # cargo fmt --all -- --check, on every core
 cargo clippy --locked -p game-folders -p mod-archive -p mod-install --all-targets -- -D warnings
 cargo test --locked -p game-folders -p mod-archive -p mod-install
 cargo test --locked -p nvinspect
+cargo fmt --manifest-path test-suite/Cargo.toml -- --check
+cargo test --locked --manifest-path test-suite/Cargo.toml
 sh scripts/test-package-licences.sh
 sh scripts/test-check.sh
 sh scripts/test-check-format.sh

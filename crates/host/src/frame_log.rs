@@ -265,3 +265,35 @@ mod tests {
         assert_eq!(percentiles(&mut [7]), Some((7, 7)));
     }
 }
+
+#[test]
+fn delay_columns_match_the_poll_and_the_present_that_was_shown() {
+    let start = Instant::now();
+    let us = |n| start + std::time::Duration::from_micros(n);
+    let counter = |t| qpc_at(t, us(40_000), (500_000, 10_000_000));
+    let mut delays = Delays::default();
+    let samples = [
+        (1, Some(us(0)), None),
+        (2, Some(us(10_000)), Some((1, us(12_001)))),
+        (3, Some(us(20_000)), Some((3, us(26_002)))),
+        (4, None, Some((4, us(35_000)))),
+    ];
+    let columns = samples.map(|(present, poll, shown)| {
+        (
+            poll.map_or(0, counter),
+            present,
+            shown.map_or(0, |s| s.0),
+            shown.map_or(0, |s| counter(s.1)),
+            delays.frame(present, poll, shown),
+        )
+    });
+    assert_eq!(
+        columns,
+        [
+            (100_000, 1, 0, 0, None),
+            (200_000, 2, 1, 220_010, Some(12_001)),
+            (300_000, 3, 3, 360_020, Some(6_002)),
+            (0, 4, 4, 450_000, None),
+        ]
+    );
+}

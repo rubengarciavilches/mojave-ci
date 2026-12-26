@@ -1,0 +1,47 @@
+name: scratch
+on:
+  push:
+    branches: ['ci/**']
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_BUILD_JOBS: 1
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        cmd: ["mkdir -p out; T='cargo test --locked -p engine --test typed_fuzz -- --ignored --nocapture'; export FUZZ_FAMILIES=forms,interface,cell_refs,magic  FUZZ_SHARD=10/14 FUZZ_SECONDS=4 FUZZ_COMPARE=32 FUZZ_OUT=$PWD/out/fuzz-10.tsv FUZZ_DUMP=/tmp/dump-10.tsv; end=$((SECONDS+7800)); while [ $SECONDS -lt $end ]; do timeout $((end-SECONDS)) $T fuzz_natives > out/last.txt 2>&1 && break; tail -5 out/last.txt; grep -qE '^error(\\[|: could not compile)' out/last.txt && exit 1; done; gzip -c /tmp/dump-10.tsv > out/dump-10.gz; ls -l out; cut -f4 $FUZZ_OUT | sort | uniq -c; true", "mkdir -p out; T='cargo test --locked -p engine --test typed_fuzz -- --ignored --nocapture'; export FUZZ_FAMILIES=forms,interface,cell_refs,magic  FUZZ_SHARD=11/14 FUZZ_SECONDS=4 FUZZ_COMPARE=32 FUZZ_OUT=$PWD/out/fuzz-11.tsv FUZZ_DUMP=/tmp/dump-11.tsv; end=$((SECONDS+7800)); while [ $SECONDS -lt $end ]; do timeout $((end-SECONDS)) $T fuzz_natives > out/last.txt 2>&1 && break; tail -5 out/last.txt; grep -qE '^error(\\[|: could not compile)' out/last.txt && exit 1; done; gzip -c /tmp/dump-11.tsv > out/dump-11.gz; ls -l out; cut -f4 $FUZZ_OUT | sort | uniq -c; true"]
+    steps:
+      - uses: actions/checkout@v4
+      # Compiling engine-typed takes 21.7 GB, more than the runner's memory (nv-rs's other-systems.yml).
+      - if: runner.os == 'Linux'
+        run: sudo fallocate -l 16G /mnt/swap-more && sudo chmod 600 /mnt/swap-more && sudo mkswap /mnt/swap-more && sudo swapon /mnt/swap-more
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq pkg-config libasound2-dev libudev-dev
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: actions/cache/restore@v4
+        id: cache
+        with: {path: target, key: fuzz-dev-5848a1e1}
+      - run: git ls-files -z | xargs -0 touch -d 2020-01-01 && touch crates/engine/tests/typed_fuzz.rs
+      - name: job
+        env:
+          CMD: ${{ matrix.cmd }}
+        run: bash -o pipefail -c "$CMD"
+      - if: always() && steps.cache.outputs.cache-hit != 'true' && strategy.job-index == 0
+        uses: actions/cache/save@v4
+        with: {path: target, key: fuzz-dev-5848a1e1}
+      # Whatever a job leaves in out/ (coverage.sh).
+      - uses: actions/upload-artifact@v4
+        with:
+          name: out-${{ strategy.job-index }}
+          path: out/
+          if-no-files-found: ignore

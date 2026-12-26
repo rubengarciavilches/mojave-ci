@@ -90,7 +90,7 @@ session = dict(re.findall(r"^(\w[\w ]*): (.*)$", read("session.txt"), re.M))
 # no other.
 places = {}
 for m in re.finditer(r"^hitch: ([\d.]+) ms.*? frame (\d+) at ([\d.]+) s( in a menu)?, (.*?)(?:; stages|$)", log, re.M):
-    places[int(m[2])] = m[5].split(" ms:")[0]
+    places[int(m[2])] = m[5].removeprefix("first frame after a load, ").split(" ms:")[0]
 
 frames = []  # (frame, start us, ms, screen, place)
 place, last = "", None

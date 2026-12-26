@@ -10,7 +10,10 @@ has() { grep -qF -- "$1" "$t/out" || fail "missing: $1"; }
 # With no times.tsv, the summary takes frame, us and screen from the frame log.
 # Extra stage columns follow the base columns. A hitch gives the place from its frame on.
 mkdir "$t/fallback"
-printf 'hitch: 120 ms frame 1 at 0.1 s, interior House; stages; likely cause: loading\n' > "$t/fallback/game.log"
+cat > "$t/fallback/game.log" <<'LOG'
+hitch: 64.0 ms big (typical 11.9) frame 1 at 0.1 s, interior Doc Mitchell's House (0x00104c1c); stages ms: update 40.1, before draw 0.2, culling and set-up 3.1, world draw 6.0, after world 1.2, present 2.3, after present 11.0; work: main's memory blocks 0 allocated, 22,093 freed; likely cause: freed 22,093 memory blocks
+hitch: 52.3 ms big (typical 8.1) frame 2 at 0.2 s, first frame after a load, interior Doc Mitchell's House (0x00104c1c)
+LOG
 python3 - "$t/fallback/frames.tsv" <<'PY'
 import sys
 with open(sys.argv[1], "w") as f:
@@ -21,8 +24,8 @@ with open(sys.argv[1], "w") as f:
 PY
 python3 -I "$here/session-summary.py" "$t/fallback" > "$t/out"
 has "in rooms: 0:01 min, typical frame 40 ms (25 fps)"
-has "Where: interior House 0:01 min"
-has "Likely causes: 1x loading"
+has "Where: interior Doc Mitchell's House 0:01 min"
+has "Likely causes: 1x freed"
 # Change the screen field in one row. The 30-frame sample must no longer qualify.
 sed '3s/play/menu/' "$t/fallback/frames.tsv" > "$t/changed"
 mv "$t/changed" "$t/fallback/frames.tsv"

@@ -1,0 +1,78 @@
+name: Engine tests
+
+# Every crate's tests, the engine's among them (scripts/test-engine.sh). They need no game files.
+# Too slow for each push: once a day on main when main has changed, and by hand on any branch
+# (Actions > this workflow > Run workflow, or `gh workflow run engine-tests.yml --ref <branch>`).
+#
+# Five jobs side by side. On a fork at 403440d0f (2026-12-26) they took 38 to 80 minutes, most of
+# it compiling, and nothing is cached between runs.
+on:
+  schedule:
+    - cron: "23 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: engine-tests-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # Whether main has changed since the last daily run: that run left a cache entry named after its
+  # commit. A run by hand, or one started again, always tests.
+  changed:
+    if: github.event_name != 'schedule' || github.repository == 'phase-1ne/mojave-ci'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      test: ${{ github.event_name != 'schedule' || github.run_attempt > 1 || steps.tested.outputs.cache-hit != 'true' }}
+    steps:
+      - id: tested
+        if: github.event_name == 'schedule'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: tested-commit
+          key: engine-tests-${{ github.sha }}
+          lookup-only: true
+      - if: github.event_name == 'schedule' && steps.tested.outputs.cache-hit != 'true'
+        run: echo "$GITHUB_SHA" >tested-commit
+      - if: github.event_name == 'schedule' && steps.tested.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: tested-commit
+          key: engine-tests-${{ github.sha }}
+
+  test:
+    name: test (${{ matrix.tests }})
+    needs: changed
+    if: needs.changed.outputs.test == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        tests: [crates, engine 1/4, engine 2/4, engine 3/4, engine 4/4]
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      CARGO_INCREMENTAL: 0
+      # One compiler at a time and no debug information: for the runner's memory and disk.
+      CARGO_BUILD_JOBS: 1
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install --no-self-update
+      # The sound output (cpal's ALSA backend) links libasound.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev
+      # Compiling engine-typed takes more than the runner's memory (preview-packages.yml).
+      - name: Add 16 GB of swap
+        run: |
+          sudo fallocate -l 16G /mnt/swap-more
+          sudo chmod 600 /mnt/swap-more
+          sudo mkswap /mnt/swap-more
+          sudo swapon /mnt/swap-more
+      - name: Make room on the disk
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+      - run: bash scripts/test-engine.sh ${{ matrix.tests }}

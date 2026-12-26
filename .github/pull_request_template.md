@@ -30,7 +30,7 @@ Otherwise write "Not a game change".
 <!--
 List what you ran, on which system, and the results. The commands are under
 https://github.com/phase-1ne/mojave-ci/blob/main/CONTRIBUTING.md#checks
-CI does not build or test the engine crates yet. For engine changes, say what
+CI does not test the engine crates on a pull request. For engine changes, say what
 you built and tested yourself. Also say what you did not test.
 
 For game code, show the same comparison with the original before and after your

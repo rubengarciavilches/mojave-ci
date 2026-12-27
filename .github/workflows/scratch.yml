@@ -1,0 +1,40 @@
+name: scratch
+on:
+  push:
+    branches: ['ci/**']
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_BUILD_JOBS: 1
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        cmd: ["mkdir -p out && cd research/exe-worlds && cargo build --release --locked 2>&1 | tail -2 && X=target/release/exe-worlds && O=$GITHUB_WORKSPACE/out && L=\"--only 005deaa0,0072e370,007bc870,0045cd60 --seconds 5\" && $X $O $L && cp $O/worlds.tsv $O/whole.tsv && echo \"== cut short between the two writes, with half lines\" && sed -i /^005deaa0/d $O/functions.tsv && printf \"0045cd60\\t1\\t2\" >> $O/worlds.tsv && printf \"0072\" >> $O/started.tsv && $X $O $L && cut -c1-8 $O/worlds.tsv | uniq -c && cut -f1,4 $O/functions.tsv && awk -F\"\\t\" \"NF!=12\" $O/worlds.tsv | wc -l && echo \"== killed under way\" && rm $O/*.tsv && L=\"--families scripts --shard 5/60 --seconds 5\" && for t in 12 17 23; do timeout -s KILL $t setsid -w $X $O $L; pkill -9 exe-worlds; wc -l $O/functions.tsv; cut -c1-8 $O/worlds.tsv | uniq | sort | uniq -d; done; $X $O $L && echo \"functions in two places: $(cut -c1-8 $O/worlds.tsv | uniq | sort | uniq -d | wc -l), without a line: $(comm -23 <(cut -c1-8 $O/worlds.tsv | sort -u) <(cut -c1-8 $O/functions.tsv | sort -u) | wc -l), lines twice: $(cut -c1-8 $O/functions.tsv | sort | uniq -d | wc -l)\" && cut -f4 $O/functions.tsv | sort | uniq -c", "cd research/exe-worlds && cargo fmt --check && cargo test --release --locked 2>&1 | tail -25", "cd research/exe-worlds && cargo clippy --release --all-targets --locked -- -D warnings 2>&1 | tail -15; cd ../.. && cargo test --locked -p nvinspect --test repo_hygiene 2>&1 | tail -6; scripts/check-format | tail -2"]
+    steps:
+      - uses: actions/checkout@v4
+      # Compiling engine-typed takes 21.7 GB, more than the runner's memory (nv-rs's other-systems.yml).
+      - if: runner.os == 'Linux'
+        run: sudo fallocate -l 16G /mnt/swap-more && sudo chmod 600 /mnt/swap-more && sudo mkswap /mnt/swap-more && sudo swapon /mnt/swap-more
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq pkg-config libasound2-dev libudev-dev
+      - run: rustup show active-toolchain || rustup toolchain install
+      - name: job
+        env:
+          CMD: ${{ matrix.cmd }}
+        run: bash -o pipefail -c "$CMD"
+      # Whatever a job leaves in out/ (coverage.sh).
+      - uses: actions/upload-artifact@v4
+        with:
+          name: out-${{ strategy.job-index }}
+          path: out/
+          if-no-files-found: ignore

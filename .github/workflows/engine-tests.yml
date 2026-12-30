@@ -7,8 +7,8 @@ name: Engine tests
 # Five jobs side by side. On a fork at 403440d0f (2026-12-26) they took 38 to 80 minutes, most of
 # it compiling, and nothing is cached between runs.
 on:
-  schedule:
-    - cron: "23 2 * * *"
+  push:
+    branches: [ci/engine-tests-try]
   workflow_dispatch:
 
 permissions:
@@ -22,22 +22,22 @@ jobs:
   # Whether main has changed since the last daily run: that run left a cache entry named after its
   # commit. A run by hand, or one started again, always tests.
   changed:
-    if: github.event_name != 'schedule' || github.repository == 'phase-1ne/mojave-ci'
+    if: github.event_name != 'push' || github.repository == 'rubengarciavilches/mojave-ci'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      test: ${{ github.event_name != 'schedule' || github.run_attempt > 1 || steps.tested.outputs.cache-hit != 'true' }}
+      test: ${{ github.event_name != 'push' || github.run_attempt > 1 || steps.tested.outputs.cache-hit != 'true' }}
     steps:
       - id: tested
-        if: github.event_name == 'schedule'
+        if: github.event_name == 'push'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: tested-commit
           key: engine-tests-${{ github.sha }}
           lookup-only: true
-      - if: github.event_name == 'schedule' && steps.tested.outputs.cache-hit != 'true'
+      - if: github.event_name == 'push' && steps.tested.outputs.cache-hit != 'true'
         run: echo "$GITHUB_SHA" >tested-commit
-      - if: github.event_name == 'schedule' && steps.tested.outputs.cache-hit != 'true'
+      - if: github.event_name == 'push' && steps.tested.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: tested-commit

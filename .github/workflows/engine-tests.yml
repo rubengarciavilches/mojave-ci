@@ -7,9 +7,8 @@ name: Engine tests
 # Five jobs side by side. On a fork at 403440d0f (2026-12-26) they took 38 to 80 minutes, most of
 # it compiling, and nothing is cached between runs.
 on:
-  schedule:
-    - cron: "23 2 * * *"
-  workflow_dispatch:
+  push:
+    branches: [ci/engine-memory-try]
 
 permissions:
   contents: read

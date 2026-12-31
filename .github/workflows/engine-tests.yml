@@ -8,7 +8,7 @@ name: Engine tests
 # it compiling, and nothing is cached between runs.
 on:
   push:
-    branches: [ci/engine-cap]
+    branches: [ci/engine-cap2]
 
 permissions:
   contents: read
@@ -50,7 +50,7 @@ jobs:
       fail-fast: false
       matrix:
         n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
-        limit: [capped, plain]
+        limit: [capped]
     runs-on: ubuntu-latest
     timeout-minutes: 240
     env:
@@ -88,13 +88,11 @@ jobs:
           M
           nohup bash /tmp/mon.sh >/tmp/mon.txt 2>&1 &
       - run: |
-          cmd=(cargo test --locked -p engine --test=node_pool_publication)
-          if [ "${{ matrix.limit }}" = capped ]; then
-            sudo -E systemd-run --scope --quiet --uid="$(id -u)" --gid="$(id -g)" -p MemoryMax=13G \
-              env PATH="$PATH" HOME="$HOME" "${cmd[@]}"
-          else
-            "${cmd[@]}"
-          fi
+          sudo mkdir /sys/fs/cgroup/tests
+          echo 13G | sudo tee /sys/fs/cgroup/tests/memory.max
+          echo $$ | sudo tee /sys/fs/cgroup/tests/cgroup.procs
+          cargo test --locked -p engine --test=node_pool_publication
+          cat /sys/fs/cgroup/tests/memory.peak /sys/fs/cgroup/tests/memory.events
       - if: always()
         run: |
           free -m; df -h; sudo dmesg | grep -iE "oom|killed" | tail || true

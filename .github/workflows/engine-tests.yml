@@ -7,9 +7,8 @@ name: Engine tests
 # Five jobs side by side. On a fork at 403440d0f (2026-12-26) they took 38 to 80 minutes, most of
 # it compiling, and nothing is cached between runs.
 on:
-  schedule:
-    - cron: "23 2 * * *"
-  workflow_dispatch:
+  push:
+    branches: [ci/engine-monitor]
 
 permissions:
   contents: read
@@ -50,7 +49,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tests: [crates, engine 1/4, engine 2/4, engine 3/4, engine 4/4]
+        tests: [engine 1/4, engine 2/4, engine 3/4, engine 4/4]
     runs-on: ubuntu-latest
     timeout-minutes: 240
     env:
@@ -75,4 +74,20 @@ jobs:
           sudo swapon /mnt/swap-more
       - name: Make room on the disk
         run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+      - name: Record memory, swap and disk
+        run: |
+          cat >/tmp/mon.sh <<'M'
+          while :; do
+            set -- $(awk '/^MemAvailable|^SwapTotal|^SwapFree/{print int($2/1024)}' /proc/meminfo)
+            read -r _ a _ <<<"$(grep some /proc/pressure/memory)"; read -r _ f _ <<<"$(grep full /proc/pressure/memory)"
+            top=$(ps -eo rss=,comm= --sort=-rss | head -3 | awk '{printf "%s:%d ", $2, $1/1024}')
+            echo "$(date -u +%H:%M:%S) avail=$1 swapused=$(($2-$3)) some=${a#*=} full=${f#*=} disk=$(df -m --output=avail / | tail -1 | tr -d ' ') load=$(cut -d' ' -f1 /proc/loadavg) $top"
+            sleep 5
+          done
+          M
+          nohup bash /tmp/mon.sh >/tmp/mon.txt 2>&1 &
       - run: bash scripts/test-engine.sh ${{ matrix.tests }}
+      - if: always()
+        run: |
+          free -m; df -h; sudo dmesg | grep -iE "oom|killed" | tail || true
+          echo MONITOR; cat /tmp/mon.txt

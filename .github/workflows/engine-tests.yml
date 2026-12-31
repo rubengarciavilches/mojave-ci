@@ -75,4 +75,11 @@ jobs:
           sudo swapon /mnt/swap-more
       - name: Make room on the disk
         run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
-      - run: bash scripts/test-engine.sh ${{ matrix.tests }}
+      # Compiling engine-typed takes about 25 GB. Without a limit it leaves the runner's own program under
+      # 200 MB for minutes, and GitHub then sometimes loses the runner. The rest goes to the swap.
+      - name: Test, with at most 13 GB of the runner's 16 GB of memory
+        run: |
+          sudo mkdir /sys/fs/cgroup/tests
+          echo 13G | sudo tee /sys/fs/cgroup/tests/memory.max
+          echo $$ | sudo tee /sys/fs/cgroup/tests/cgroup.procs
+          bash scripts/test-engine.sh ${{ matrix.tests }}
